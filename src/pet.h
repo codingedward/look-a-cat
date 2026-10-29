@@ -22,7 +22,7 @@ enum class Goal { None, Hunt, Play, Bug };
 enum class AfterWalk : uint8_t { None, Nap, Sniff };
 enum class Eyes { Open, Closed, Happy, Wide };
 // What a kitten is up to between moment-to-moment states.
-enum class KMode : uint8_t { Follow, Wrestle, TailPounce, Toy, Bug, Nap };
+enum class KMode : uint8_t { Follow, Wrestle, TailPounce, Toy, Bug, Nap, Explore };
 
 struct Leg { float tx, ty, fx, fy; };
 // All-float so poses can be blended component-wise.
@@ -68,6 +68,10 @@ struct Cat {
     float speedMul = 1, gait = 1, wobble = 0, lagDist = 14, dashDist = 45;
     float rollAngle = 0, rollTurns = 1;
     int rollDir = 1;
+    // Exploring: a run of waypoints, either leading or tagging along behind the sibling (lead >= 0).
+    int lead = -1, waypoints = 0;
+    float exploreX = 0;
+    bool exploreSniff = false, exploreDone = false;
 
     // Last rendered sprite and where it went (for hit testing).
     Sprite sprite;
@@ -152,6 +156,7 @@ private:
     void kittenDecide(Cat& k);
     void kittenPounce(Cat& k, float targetX, float vy);
     void kittenRoll(Cat& k, int dir, float vx, int turns);
+    void pickWaypoint(Cat& k);
 
     void spawn(PKind k, float x, float y, int facing = 0);
     float clampX(float x) const;

@@ -1309,10 +1309,11 @@ void World::kittenThink(Cat& k, int idx, float dt) {
     const Cat& m = cat_;
     Cat* sib = kittens_.size() == 2 ? &kittens_[1 - idx] : nullptr;
     const bool momAsleep = m.state == CatState::Sleep || m.state == CatState::Yawn;
-    auto stopPlay = [&] { k.kmode = KMode::Follow; k.playCd = restDur(20, 60); };
+    auto stopPlay = [&] { k.kmode = KMode::Follow; k.lead = -1; k.playCd = restDur(20, 60); };
 
     if (k.energy < 25 || momAsleep) {
-        k.kmode = KMode::Nap;
+        k.kmode = KMode::Nap; // explorers come home for a nap too
+        k.lead = -1;
     } else if (k.kmode == KMode::Nap) {
         k.kmode = KMode::Follow;
     }
@@ -1328,14 +1329,19 @@ void World::kittenThink(Cat& k, int idx, float dt) {
         for (size_t i = 0; i < toys_.size(); ++i)
             if (!toys_[i].held && (toy < 0 || std::fabs(toys_[i].x - k.x) < std::fabs(toys_[toy].x - k.x))) toy = int(i);
         const int bug = garden_.nearestBug(k.x, 150, 40);
-        const float w[] = { canWrestle ? 1.0f : 0.f, canTail ? 0.7f : 0.f, toy >= 0 ? 0.8f : 0.f, bug >= 0 ? 0.8f : 0.f };
-        const float total = w[0] + w[1] + w[2] + w[3];
+        const bool canPair = sib && sib->kmode == KMode::Follow && sib->state != CatState::Sleep &&
+                             sib->state != CatState::Held && sib->energy > 35;
+        const float w[] = { canWrestle ? 1.0f : 0.f, canTail ? 0.7f : 0.f, toy >= 0 ? 0.8f : 0.f, bug >= 0 ? 0.8f : 0.f,
+                            0.6f /* wander off alone */, canPair ? 0.5f : 0.f /* wander off together */ };
+        const int count = int(sizeof(w) / sizeof(w[0]));
+        float total = 0;
+        for (float v : w) total += v;
         if (total <= 0) {
             k.playCd = 3;
         } else {
             float r = rng_.uni() * total;
             int pick = 0;
-            while (pick < 3 && r >= w[pick]) r -= w[pick++];
+            while (pick < count - 1 && r >= w[pick]) r -= w[pick++];
             k.modeTime = 0;
             k.modeLimit = rng_.range(6, 14);
             switch (pick) {
@@ -1348,7 +1354,21 @@ void World::kittenThink(Cat& k, int idx, float dt) {
                 break;
             case 1: k.kmode = KMode::TailPounce; break;
             case 2: k.kmode = KMode::Toy; k.toy = toy; break;
-            default: k.kmode = KMode::Bug; k.bugId = bug; break;
+            case 3: k.kmode = KMode::Bug; k.bugId = bug; break;
+            default:
+                k.kmode = KMode::Explore;
+                k.lead = -1;
+                k.waypoints = 3 + int(rng_.next() % 4);
+                k.exploreDone = false;
+                k.modeLimit = rng_.range(30, 70);
+                pickWaypoint(k);
+                if (pick == 5) {
+                    sib->kmode = KMode::Explore;
+                    sib->lead = idx;
+                    sib->modeTime = 0;
+                    sib->modeLimit = k.modeLimit + 10;
+                }
+                return;
             }
             setState(k, CatState::Chase, 30);
             return;
@@ -1450,7 +1470,64 @@ void World::kittenThink(Cat& k, int idx, float dt) {
         }
         break;
     }
+    case KMode::Explore: {
+        const bool moving = k.state == CatState::Walk || k.state == CatState::Run || k.state == CatState::Chase;
+        if (k.lead >= 0) {
+            // Tagging along behind the sibling who's leading the expedition.
+            if (!sib || sib->kmode != KMode::Explore || sib->lead >= 0) { stopPlay(); break; }
+            const float tx = clampX(sib->x - sib->facing * (16.f + k.lagDist * 0.6f));
+            const float d = tx - k.x;
+            if (std::fabs(d) > (moving ? 3.f : k.lagDist)) {
+                approach(tx, std::fabs(d) > k.dashDist ? 70.f : 32.f);
+            } else if (moving) {
+                k.facing = sib->x >= k.x ? 1 : -1;
+                setState(k, rng_.chance(0.6f) ? CatState::Sit : CatState::Idle, restDur(1.5f, 4));
+            } else if (k.st >= k.dur) {
+                const float r = rng_.uni();
+                setState(k, r < 0.5f ? CatState::Sit : r < 0.8f ? CatState::Idle : CatState::Groom, restDur(2, 4));
+            }
+            break;
+        }
+        if (!moving && k.st < k.dur) break; // pausing at a stop
+        if (k.exploreDone) { stopPlay(); break; } // time to head back to mom
+        const float d = k.exploreX - k.x;
+        if (std::fabs(d) > 1.5f) {
+            approach(k.exploreX, std::fabs(d) > 150 ? 55.f : 30.f); // amble, trotting on longer legs of the trip
+            break;
+        }
+        // Arrived: look around (or sniff the flower it came for), then pick the next stop.
+        if (k.exploreSniff) {
+            k.exploreSniff = false;
+            k.facing = k.sniffX >= k.x ? 1 : -1;
+            garden_.push(k.sniffX, 1, k.facing * 15.f, 0.4f);
+            setState(k, CatState::Sniff, restDur(1.5f, 3), 0.3f);
+        } else {
+            const float r = rng_.uni();
+            setState(k, r < 0.35f ? CatState::Sit : r < 0.7f ? CatState::Idle : CatState::Groom, restDur(1.5f, 4));
+            if (rng_.chance(0.1f)) meow(k, 1);
+        }
+        if (--k.waypoints <= 0) k.exploreDone = true;
+        else pickWaypoint(k);
+        break;
     }
+    }
+}
+
+void World::pickWaypoint(Cat& k) {
+    float fx;
+    if (rng_.chance(0.35f) && garden_.nearestFlower(k.x + rng_.range(-80, 80), 120, fx)) {
+        const float side = fx >= k.x ? 1.f : -1.f;
+        k.exploreX = clampX(fx - side * 7);
+        k.sniffX = fx;
+        k.exploreSniff = true;
+        return;
+    }
+    // Head off in a random direction, turning back from the screen edges.
+    float dir = rng_.chance(0.5f) ? 1.f : -1.f;
+    if (k.x < w_ * 0.15f) dir = 1;
+    else if (k.x > w_ * 0.85f) dir = -1;
+    k.exploreX = clampX(k.x + dir * rng_.range(50, 200));
+    k.exploreSniff = false;
 }
 
 Pose World::targetPose(const Cat& c) const {

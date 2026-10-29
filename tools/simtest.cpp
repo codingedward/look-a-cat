@@ -116,8 +116,8 @@ int main(int argc, char** argv) {
     std::printf("garden: %d animated frames compared, %d mismatches\n", gardenFrames, gardenMismatches);
     std::printf("activity %.2f\n", w.activity);
     int sniffs = 0, naps = 0, tree_naps = 0, bugChases = 0, perches = 0, zaps = 0, maxBugs = 0, meows = 0;
-    int kModes[6] = {}, cuddles = 0, kittenMaxStuck = 0, rolls = 0;
-    double speedGap = 0; int trotFrames = 0;
+    int kModes[7] = {}, exploreLeads = 0, exploreTagAlongs = 0, cuddles = 0, kittenMaxStuck = 0, rolls = 0;
+    double speedGap = 0, farthestWander = 0; int trotFrames = 0;
     {
         // Pace when left completely alone: no cursor, toys or clicks.
         World q;
@@ -147,7 +147,12 @@ int main(int argc, char** argv) {
             }
             for (int k = 0; k < 2; ++k) {
                 const Cat& kit = q.kittens()[k];
-                if (kit.kmode != lastMode[k]) { kModes[int(kit.kmode)]++; lastMode[k] = kit.kmode; }
+                if (kit.kmode != lastMode[k]) {
+                    kModes[int(kit.kmode)]++;
+                    if (kit.kmode == KMode::Explore) ++(kit.lead >= 0 ? exploreTagAlongs : exploreLeads);
+                    lastMode[k] = kit.kmode;
+                }
+                if (kit.kmode == KMode::Explore) farthestWander = std::max(farthestWander, double(std::fabs(kit.x - q.cat().x)));
                 if (kit.state != lastKState[k]) {
                     if (kit.state == CatState::Roll) ++rolls;
                     if (kit.state == CatState::Sleep && q.sleeping() && std::fabs(kit.x - q.cat().x) < 24) ++cuddles;
@@ -186,12 +191,16 @@ int main(int argc, char** argv) {
         std::printf("kittens: %d wrestles, %d tail pounces, %d toy plays, %d bug chases, %d naps curled up with mom; "
                     "longest awake state %.0fs\n", kModes[int(KMode::Wrestle)], kModes[int(KMode::TailPounce)],
                     kModes[int(KMode::Toy)], kModes[int(KMode::Bug)], cuddles, kittenMaxStuck * dt);
-        std::printf("kittens: %d rolls; while both trot after mom their speeds differ by %.0f%% on average\n", rolls, trotFrames ? 100 * speedGap / trotFrames : 0.0);
+        std::printf("kittens: %d wanders alone, %d as a pair, up to %.0f px from mom\n", exploreLeads - exploreTagAlongs,
+                    exploreTagAlongs, farthestWander);
+        std::printf("kittens: %d rolls; while both trot after mom their speeds differ by %.0f%% on average\n", rolls,
+                    trotFrames ? 100 * speedGap / trotFrames : 0.0);
     }
     bool pass = failures == 0 && timeIn[CatState::Sleep] > 0 && playFrames > 0 && huntFrames > 0 && maxStuck * dt < 120 &&
                 gardenFrames > 0 && gardenMismatches == 0 && sniffs > 0 && tree_naps > 0 && bugChases > 0 && perches > 0 &&
                 meows > 0 && kModes[int(KMode::Wrestle)] > 0 && kModes[int(KMode::TailPounce)] > 0 &&
-                kModes[int(KMode::Toy)] > 0 && cuddles > 0 && kittenMaxStuck * dt < 120 && rolls > 0 && trotFrames > 0 && speedGap / trotFrames > 0.05;
+                kModes[int(KMode::Toy)] > 0 && cuddles > 0 && kittenMaxStuck * dt < 120 && rolls > 0 && trotFrames > 0 && speedGap / trotFrames > 0.05 &&
+                exploreLeads - exploreTagAlongs > 0 && exploreTagAlongs > 0 && farthestWander > 100;
     {
         // Turning garden parts off must only remove plants, never move the remaining ones.
         Garden all, grass, noFlowers;

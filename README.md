@@ -50,6 +50,8 @@ with any toys lying around. Every few minutes it also says something: its mouth 
 **Kittens** (None / One / Two, default two) are smaller copies with bigger heads: one in mom's coat,
 one a shade lighter, each with its own pace and stride. They trail behind mom and scamper (and skip) to catch up, wrestle and tumble over each other, pounce on
 mom's tail while she sits, join in with toys and butterflies, and curl up against her when she naps.
+Now and then one wanders off on its own (or both go together, one leading), ambling from spot to spot,
+sniffing flowers and looking around, before trotting back to mom.
 You can pet and carry them just like mom. How often they play follows the Activity setting.
 
 Color, size, activity, and garden settings are saved under `HKCU\Software\LookACat`. "Start with Windows" adds a value to
