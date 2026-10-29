@@ -62,8 +62,9 @@ Color, size, activity, and garden settings are saved under `HKCU\Software\LookAC
 
 - **Layered window strip** sits on the top edge of the taskbar (found via `ABM_GETTASKBARPOS`).
   It's per-pixel alpha, so clicks fall through everywhere except the cat and its toys. It's
-  `WS_EX_NOACTIVATE`, so it never steals focus. It takes its topmost spot once at startup and never
-  re-raises itself, so shell popups (tray overflow, calendar, Start, notifications) always open above it.
+  `WS_EX_NOACTIVATE`, so it never steals focus. It lives at **desktop level**: just above the wallpaper
+  and desktop icons and below every normal window, so open windows (and shell popups) always cover it.
+  Any attempt to raise it is redirected back down, and it re-seats itself if Explorer rebuilds the desktop.
 - **Low-res palette canvas**: the scene is drawn at "pixel-art resolution" (one byte per pixel)
   and only **dirty, changed** rectangles are upscaled into the DIB and pushed with
   `UpdateLayeredWindowIndirect(prcDirty)`.

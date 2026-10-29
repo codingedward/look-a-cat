@@ -277,13 +277,53 @@ void Present(bool full) {
     PresentCat(full);
 }
 
-// Claims a spot in the topmost band once. Shell popups (tray overflow, calendar, Start,
-// notification toasts) are topmost too and open above us afterwards; re-asserting
-// HWND_TOPMOST later would cover them, so later relayouts leave the z-order alone.
-void PlaceLayers(bool claimTop) {
-    const UINT flags = SWP_NOACTIVATE | (claimTop ? 0 : SWP_NOZORDER);
-    SetWindowPos(g_hwnd, HWND_TOPMOST, g_winX, g_winY, g_winW, g_winH, flags);
-    SetWindowPos(g_gardenLayer.hwnd, g_hwnd, g_winX, g_winY, g_winW, g_winH, flags);
+// The sim lives at desktop level: just above the window that hosts the desktop icons and below every
+// normal window, so open windows always cover it. The cat window is owned by the garden window, which
+// keeps it directly above the garden.
+
+// The top-level window hosting the desktop icons (Progman, or a WorkerW on some setups).
+HWND DesktopHost() {
+    HWND host = nullptr;
+    EnumWindows([](HWND w, LPARAM lp) -> BOOL {
+        if (FindWindowExW(w, nullptr, L"SHELLDLL_DefView", nullptr)) { *reinterpret_cast<HWND*>(lp) = w; return FALSE; }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&host));
+    return host ? host : FindWindowW(L"Progman", nullptr);
+}
+
+bool IsOurs(HWND w) { return w && (w == g_hwnd || w == g_gardenLayer.hwnd); }
+
+// hwndInsertAfter value that puts a window directly above the desktop (i.e. below the window above it).
+HWND DesktopLevel() {
+    HWND above = GetWindow(DesktopHost(), GW_HWNDPREV);
+    while (IsOurs(above)) above = GetWindow(above, GW_HWNDPREV);
+    return above ? above : HWND_TOP;
+}
+
+// True if our garden window has slipped underneath the desktop (e.g. after Explorer rebuilt it).
+bool BehindDesktop() {
+    HWND host = DesktopHost();
+    for (HWND w = GetWindow(g_gardenLayer.hwnd, GW_HWNDNEXT); w; w = GetWindow(w, GW_HWNDNEXT))
+        if (w == host) return false;
+    return host != nullptr;
+}
+
+// Redirects any attempt to raise our windows (activation for the menu, shell reshuffles) back to desktop level.
+void KeepAtDesktopLevel(HWND hwnd, LPARAM lp) {
+    auto* pos = reinterpret_cast<WINDOWPOS*>(lp);
+    if (pos->flags & SWP_NOZORDER) return;
+    if (hwnd == g_gardenLayer.hwnd) {
+        pos->hwndInsertAfter = DesktopLevel();
+    } else {
+        HWND above = GetWindow(g_gardenLayer.hwnd, GW_HWNDPREV);
+        while (IsOurs(above)) above = GetWindow(above, GW_HWNDPREV);
+        pos->hwndInsertAfter = above ? above : HWND_TOP;
+    }
+}
+
+void PlaceLayers() {
+    SetWindowPos(g_gardenLayer.hwnd, DesktopLevel(), g_winX, g_winY, g_winW, g_winH, SWP_NOACTIVATE);
+    SetWindowPos(g_hwnd, HWND_TOP, g_winX, g_winY, g_winW, g_winH, SWP_NOACTIVATE); // redirected to just above the garden
 }
 
 void ShowLayers(bool show) {
@@ -334,9 +374,7 @@ void Layout() {
     g_world.resize(g_lw, float(tbh) / g_scale);
     g_world.garden().generate(g_lw, g_lh - 1, g_gardenParts, g_gardenSeed);
 
-    static bool placed = false;
-    PlaceLayers(!placed);
-    placed = true;
+    PlaceLayers();
     Present(true);
     if (!g_hidden) ShowLayers(true);
 }
@@ -503,6 +541,7 @@ void Tick() {
             g_hidden = hide;
             ShowLayers(!hide);
         }
+        if (!g_hidden && BehindDesktop()) PlaceLayers();
     }
     if (g_hidden) { SetTick(HIDDEN_TICK_MS); return; }
 
@@ -520,6 +559,11 @@ void Tick() {
 
 // ------------------------------------------------------------------ window proc
 
+LRESULT CALLBACK GardenProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_WINDOWPOSCHANGING) KeepAtDesktopLevel(hwnd, lp);
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == g_wmTaskbarCreated && g_wmTaskbarCreated) {
         UpdateTrayIcon(true);
@@ -527,6 +571,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     switch (msg) {
+    case WM_WINDOWPOSCHANGING:
+        KeepAtDesktopLevel(hwnd, lp);
+        break;
     case WM_TIMER:
         if (wp == TIMER_FRAME) Tick();
         else if (wp == TIMER_RELAYOUT) { KillTimer(hwnd, TIMER_RELAYOUT); Layout(); }
@@ -622,12 +669,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     SetCatPalette(g_world.color);
 
     WNDCLASSEXW gc{ sizeof(gc) };
-    gc.lpfnWndProc = DefWindowProcW;
+    gc.lpfnWndProc = GardenProc;
     gc.hInstance = inst;
     gc.lpszClassName = L"LookACatGarden";
     RegisterClassExW(&gc);
-    // Scenery lives in its own fully click-through window just below the cat's window.
-    g_gardenLayer.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+    // Scenery lives in its own fully click-through window; it owns the cat window, which keeps the cat above it.
+    g_gardenLayer.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                                          gc.lpszClassName, L"LookACat garden", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
 
     WNDCLASSEXW wc{ sizeof(wc) };
@@ -637,8 +684,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     wc.lpszClassName = L"LookACatWindow";
     RegisterClassExW(&wc);
 
-    g_hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                             wc.lpszClassName, kAppName, WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
+    g_hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                             wc.lpszClassName, kAppName, WS_POPUP, 0, 0, 1, 1, g_gardenLayer.hwnd, nullptr, inst, nullptr);
     if (!g_hwnd || !g_gardenLayer.hwnd) return 1;
     g_catLayer.hwnd = g_hwnd;
 
