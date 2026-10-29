@@ -48,7 +48,7 @@ with any toys lying around. Every few minutes it also says something: its mouth 
 "meow", "mew" or "mrrr" speech bubble floats up (no sound). It sometimes trills when petted and mews when dropped.
 
 **Kittens** (None / One / Two, default two) are smaller copies with bigger heads: one in mom's coat,
-one a shade lighter. They trail behind mom and scamper to catch up, wrestle each other, pounce on
+one a shade lighter, each with its own pace and stride. They trail behind mom and scamper (and skip) to catch up, wrestle and tumble over each other, pounce on
 mom's tail while she sits, join in with toys and butterflies, and curl up against her when she naps.
 You can pet and carry them just like mom. How often they play follows the Activity setting.
 

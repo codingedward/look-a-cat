@@ -16,7 +16,7 @@ struct Particle { PKind kind; float x, y, vx, vy, life, maxLife; uint8_t word = 
 
 enum class CatState {
     Idle, Sit, Walk, Run, Chase, Groom, Yawn, Sleep, Wake, Stretch,
-    Crouch, Pounce, Hop, Startled, Fall, Land, Bat, Happy, Held, Sniff
+    Crouch, Pounce, Hop, Startled, Fall, Land, Bat, Happy, Held, Sniff, Roll
 };
 enum class Goal { None, Hunt, Play, Bug };
 enum class AfterWalk : uint8_t { None, Nap, Sniff };
@@ -33,6 +33,7 @@ struct Pose {
     float hauX, hauY, hauR;
     float tailX, tailY, tailAng, tailCurl, tailSway, tailR;
     float legsVis, tailFront, mouth, tongue, earsBack;
+    float roll; // whole-body rotation in radians about the body center (tumbling)
 };
 
 struct Cat {
@@ -63,6 +64,10 @@ struct Cat {
     bool kitten = false, lightCoat = false;
     KMode kmode = KMode::Follow;
     float playCd = 10, modeTime = 0, modeLimit = 10;
+    // Personality so siblings don't move in lockstep.
+    float speedMul = 1, gait = 1, wobble = 0, lagDist = 14, dashDist = 45;
+    float rollAngle = 0, rollTurns = 1;
+    int rollDir = 1;
 
     // Last rendered sprite and where it went (for hit testing).
     Sprite sprite;
@@ -146,6 +151,7 @@ private:
     void kittenThink(Cat& k, int idx, float dt);
     void kittenDecide(Cat& k);
     void kittenPounce(Cat& k, float targetX, float vy);
+    void kittenRoll(Cat& k, int dir, float vx, int turns);
 
     void spawn(PKind k, float x, float y, int facing = 0);
     float clampX(float x) const;
