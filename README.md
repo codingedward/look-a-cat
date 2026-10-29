@@ -1,0 +1,80 @@
+# LookACat 🐈
+
+A tiny pixel-art cat that lives on top of your Windows taskbar. It wanders, sits, grooms,
+runs zoomies, naps, plays with toys, and hunts your mouse cursor.
+
+Native C++/Win32. Single small `.exe` with no dependencies and no image assets: the cat is
+drawn in code from simple shapes, so every pose can be animated smoothly.
+
+## Build & run
+
+Requires Visual Studio 2022 with the C++ desktop workload.
+
+```powershell
+.\build.ps1            # -> bin\LookACat.exe  (add -Debug for a debug build)
+.\bin\LookACat.exe
+```
+
+Or with CMake: `cmake -B build && cmake --build build --config Release`.
+
+## Playing with the cat
+
+| Action | What happens |
+| --- | --- |
+| Move the cursor near the taskbar | The cat watches it. Sometimes it stalks, wiggles, and pounces on it |
+| Flick the cursor fast across the cat | It gets startled, jumps, and may run off |
+| Shake the cursor over a sleeping cat | It wakes up grumpy |
+| Click the cat | Purrs with hearts. Wakes it if it's asleep |
+| Drag the cat | Picks it up by the scruff. Let go and it drops (or gets thrown) |
+| Click / drag a toy | Bounces it / throws it with the cursor's velocity |
+| Right-click the cat or the tray icon | Menu: toss toys, put toys away, nap/wake, activity, garden, color, size, start with Windows, exit |
+
+**Garden** has three checkboxes: *Grass* (grass, ferns, bushes), *Flowers* (daisies, tulips, poppies,
+lavender, sunflowers, mushrooms) and *Tree* (an apple tree near one end of the taskbar). Toggling one
+never rearranges the others. Plants rustle when the cat or a toy moves through
+them, gusts of wind occasionally sweep across, and the tree drops leaves when bumped. The cat likes to sniff
+flowers and nap under the tree. With *Flowers* on, butterflies and bees drop by every minute or two to visit
+flowers. The cat stalks and leaps at them (they always get away, and bees occasionally zap its nose), and
+butterflies sometimes land on a sitting or sleeping cat's head. *Replant* picks a new random layout. The garden is drawn in its own fully
+click-through window, so it never blocks clicks to whatever is behind it.
+
+**Activity** sets how often the cat changes what it's doing. Measured with the cat left alone:
+Lazy ≈ 2 changes/min (and naps more), Calm ≈ 7/min (the default), Normal ≈ 16/min, Playful ≈ 22/min.
+It scales rest durations, how often the cat picks energetic actions, and how often it hunts the cursor.
+
+The cat has **energy** and **boredom**. Activity drains energy; when it runs low the cat yawns
+and curls up to sleep until it's rested. Boredom builds up while idle and makes it go play
+with any toys lying around. Every few minutes it also says something: its mouth opens and a little
+"meow", "mew" or "mrrr" speech bubble floats up (no sound). It sometimes trills when petted and mews when dropped.
+
+Color, size, activity, and garden settings are saved under `HKCU\Software\LookACat`. "Start with Windows" adds a value to
+`HKCU\...\CurrentVersion\Run`.
+
+## How it stays lightweight
+
+- **Layered window strip** sits on the top edge of the taskbar (found via `ABM_GETTASKBARPOS`).
+  It's per-pixel alpha, so clicks fall through everywhere except the cat and its toys. It's
+  `WS_EX_NOACTIVATE`, so it never steals focus. It takes its topmost spot once at startup and never
+  re-raises itself, so shell popups (tray overflow, calendar, Start, notifications) always open above it.
+- **Low-res palette canvas**: the scene is drawn at "pixel-art resolution" (one byte per pixel)
+  and only **dirty, changed** rectangles are upscaled into the DIB and pushed with
+  `UpdateLayeredWindowIndirect(prcDirty)`.
+- **Adaptive tick**: ~33 fps while active, ~11 fps while sleeping, 1 Hz while a fullscreen app or
+  presentation is running (the cat hides then).
+- **Mouse reactions** come from polling `GetCursorPos` once per frame. No global hooks.
+- Measured on a 4K display: ~0.1% of one CPU core, ~4.5 MB private memory.
+- Per-monitor DPI aware. Re-lays itself out on display, DPI, or taskbar changes and on Explorer restarts.
+
+## Code layout
+
+| File | Contents |
+| --- | --- |
+| `src/main.cpp` | Win32 host: window, taskbar placement, dirty-rect presentation, input, tray menu, settings |
+| `src/pet.h/.cpp` | Simulation: cat state machine & needs, parametric poses (blended between states), toys physics, particles |
+| `src/garden.h/.cpp` | Scenery: seeded plant layout and art, spring-based swaying, wind gusts, falling leaves, incremental clipped redraw |
+| `src/render.h/.cpp` | Palette sprite rasterizer (circles, rotated ellipses, capsules, triangles, outlines) and color schemes |
+| `tools/posesheet.cpp` | Dev aid: renders every pose plus a garden preview to a BMP (`tools\build-sheet.ps1`) |
+| `tools/simtest.cpp` | Headless soak test of the behavior AI and garden (incremental vs. full redraw) with invariant checks (`tools\build-simtest.ps1`) |
+
+Adding a behavior usually means: add a `CatState`, write a `PoseXxx()` function, and hook it into
+`World::updateCat` / `targetPose` / `eyes`.
