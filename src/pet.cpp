@@ -835,6 +835,38 @@ void World::updateCat(float dt) {
         c.lookTX = 0.4f; // cross-eyed glance up at the butterfly on its head
         c.lookTY = -1;
     }
+
+    // When everyone has settled down and the kittens are all off to one side, mom turns to face them
+    // (after a moment) and keeps a fond eye on them.
+    {
+        const bool momResting = c.goal == Goal::None &&
+            (c.state == CatState::Sit || c.state == CatState::Idle || c.state == CatState::Groom);
+        int side = 0;
+        float sumX = 0;
+        bool settled = momResting && !kittens_.empty();
+        for (const Cat& k : kittens_) {
+            const bool resting = k.state == CatState::Sit || k.state == CatState::Idle || k.state == CatState::Groom ||
+                                 k.state == CatState::Sleep || k.state == CatState::Yawn;
+            const int s = k.x > c.x + 6 ? 1 : (k.x < c.x - 6 ? -1 : 0);
+            if (!resting || s == 0 || (side != 0 && s != side)) { settled = false; break; }
+            side = s;
+            sumX += k.x;
+        }
+        if (settled && side != c.facing) {
+            if ((c.faceTimer += dt) > c.faceDelay) {
+                c.facing = side;
+                c.faceTimer = 0;
+                c.faceDelay = rng_.range(0.6f, 1.8f);
+            }
+        } else {
+            c.faceTimer = 0;
+        }
+        if (settled && side == c.facing && !mouseClose) {
+            const float kx = sumX / kittens_.size();
+            c.lookTX = std::clamp((kx - c.x) * c.facing / 40.f, -1.f, 1.f);
+            c.lookTY = 0.4f; // gazing down at them
+        }
+    }
     float lk = std::min(1.f, dt * 10);
     c.lookX = Lerp(c.lookX, c.lookTX, lk);
     c.lookY = Lerp(c.lookY, c.lookTY, lk);

@@ -118,6 +118,8 @@ int main(int argc, char** argv) {
     int sniffs = 0, naps = 0, tree_naps = 0, bugChases = 0, perches = 0, zaps = 0, maxBugs = 0, meows = 0;
     int kModes[7] = {}, exploreLeads = 0, exploreTagAlongs = 0, cuddles = 0, kittenMaxStuck = 0, rolls = 0;
     double speedGap = 0, farthestWander = 0; int trotFrames = 0, kittenAwakeFrames = 0, kittenFarFrames = 0, familyAwakeFrames = 0, huddledFrames = 0;
+    int faceChecks = 0, faceOk = 0;
+    float oneSidedTime = 0;
     {
         // Pace when left completely alone: no cursor, toys or clicks.
         World q;
@@ -152,6 +154,26 @@ int main(int argc, char** argv) {
                 if (awake(a) && awake(b) && !q.sleeping()) {
                     ++familyAwakeFrames;
                     if (std::fabs(a.x - q.cat().x) < 40 && std::fabs(b.x - q.cat().x) < 40) ++huddledFrames;
+                }
+            }
+            {
+                // Mom should face the kittens once they've all settled to one side of her.
+                const Cat& m = q.cat();
+                bool settled = m.goal == Goal::None &&
+                               (m.state == CatState::Sit || m.state == CatState::Idle || m.state == CatState::Groom);
+                int side = 0;
+                for (const Cat& kit : q.kittens()) {
+                    const bool resting = kit.state == CatState::Sit || kit.state == CatState::Idle || kit.state == CatState::Groom ||
+                                         kit.state == CatState::Sleep || kit.state == CatState::Yawn;
+                    const int sd = kit.x > m.x + 6 ? 1 : (kit.x < m.x - 6 ? -1 : 0);
+                    if (!resting || sd == 0 || (side != 0 && sd != side)) { settled = false; break; }
+                    side = sd;
+                }
+                if (settled) {
+                    oneSidedTime += dt;
+                    if (oneSidedTime > 2.5f) { ++faceChecks; if (m.facing == side) ++faceOk; }
+                } else {
+                    oneSidedTime = 0;
                 }
             }
             for (int k = 0; k < 2; ++k) {
@@ -207,6 +229,7 @@ int main(int argc, char** argv) {
         std::printf("kittens: %d wanders alone, %d as a pair, up to %.0f px from mom; awake kittens are >80 px from mom %.0f%% of the time\n",
                     exploreLeads - exploreTagAlongs, exploreTagAlongs, farthestWander, kittenAwakeFrames ? 100.0 * kittenFarFrames / kittenAwakeFrames : 0.0);
         std::printf("kittens: all three huddled within 40 px %.0f%% of their awake time\n", familyAwakeFrames ? 100.0 * huddledFrames / familyAwakeFrames : 0.0);
+        std::printf("mom: faced her settled kittens in %.1f%% of %.0f s checked\n", faceChecks ? 100.0 * faceOk / faceChecks : 0.0, faceChecks * dt);
         std::printf("kittens: %d rolls; while both trot after mom their speeds differ by %.0f%% on average\n", rolls,
                     trotFrames ? 100 * speedGap / trotFrames : 0.0);
     }
@@ -216,7 +239,8 @@ int main(int argc, char** argv) {
                 kModes[int(KMode::Toy)] > 0 && cuddles > 0 && kittenMaxStuck * dt < 120 && rolls > 0 && trotFrames > 0 && speedGap / trotFrames > 0.05 &&
                 exploreLeads - exploreTagAlongs > 0 && exploreTagAlongs > 0 && farthestWander > 100 &&
                 // Kittens should roam rather than stay glued to mom.
-                familyAwakeFrames > 0 && huddledFrames < 0.25 * familyAwakeFrames && kittenFarFrames > 0.2 * kittenAwakeFrames;
+                familyAwakeFrames > 0 && huddledFrames < 0.25 * familyAwakeFrames && kittenFarFrames > 0.2 * kittenAwakeFrames &&
+                faceChecks > 0 && faceOk > 0.95 * faceChecks;
     {
         // Turning garden parts off must only remove plants, never move the remaining ones.
         Garden all, grass, noFlowers;

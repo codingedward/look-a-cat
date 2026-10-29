@@ -56,6 +56,7 @@ struct Cat {
     float lookX = 0, lookY = 0, lookTX = 0, lookTY = 0, lookTimer = 0;
     float blinkTimer = 3, blinkLeft = 0;
     float fxTimer = 0, startleCd = 0, huntCd = 3, grumpy = 0, disturb = 0, sleepMin = 0;
+    float faceTimer = 0, faceDelay = 1; // mom turning to face her settled kittens
     bool batHit = false, happyAfterWake = false;
     Pose pose{}, from{};
     float blendT = 1, blendDur = 0.12f;
