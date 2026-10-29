@@ -21,6 +21,8 @@ enum class CatState {
 enum class Goal { None, Hunt, Play, Bug };
 enum class AfterWalk : uint8_t { None, Nap, Sniff };
 enum class Eyes { Open, Closed, Happy, Wide };
+// What a kitten is up to between moment-to-moment states.
+enum class KMode : uint8_t { Follow, Wrestle, TailPounce, Toy, Bug, Nap };
 
 struct Leg { float tx, ty, fx, fy; };
 // All-float so poses can be blended component-wise.
@@ -56,6 +58,16 @@ struct Cat {
     bool batHit = false, happyAfterWake = false;
     Pose pose{}, from{};
     float blendT = 1, blendDur = 0.12f;
+
+    // Kittens only.
+    bool kitten = false, lightCoat = false;
+    KMode kmode = KMode::Follow;
+    float playCd = 10, modeTime = 0, modeLimit = 10;
+
+    // Last rendered sprite and where it went (for hit testing).
+    Sprite sprite;
+    int sprDX = 0, sprDY = 0;
+    bool sprFlip = false;
 };
 
 struct MouseInfo { bool valid = false; float x = -1000, y = -1000, vx = 0, vy = 0, speed = 0, stillTime = 0; };
@@ -70,11 +82,12 @@ public:
     void update(float dt);
     void render(Sprite& canvas, std::vector<IRect>& rects);
 
-    bool hitCat(int x, int y) const;
+    // Which cat is under (x, y): -1 none, 0 mom, 1.. kitten index + 1.
+    int hitCat(int x, int y) const;
     int hitToy(int x, int y) const;
-    void onCatClicked();
+    void onCatClicked(int who = 0);
     void pokeToy(int i);
-    void beginDragCat();
+    void beginDragCat(int who = 0);
     void beginDragToy(int i);
     void endDrag();
     void addToy(ToyKind kind);
@@ -84,7 +97,10 @@ public:
     void wakeUp();
     bool sleeping() const;
     bool busy() const;
+    void setKittens(int count);
+    int kittenCount() const { return int(kittens_.size()); }
     const Cat& cat() const { return cat_; }
+    const std::vector<Cat>& kittens() const { return kittens_; }
     const std::vector<Toy>& toys() const { return toys_; }
     float groundY() const { return groundY_; }
     Garden& garden() { return garden_; }
@@ -94,7 +110,26 @@ public:
     float activity = 0.55f;
 
 private:
-    void setState(CatState s, float dur, float blend = 0.12f);
+    // Shared by mom and kittens.
+    void setState(Cat& c, CatState s, float dur, float blend = 0.12f);
+    bool moveToward(Cat& c, float tx, float speed, float dt);
+    bool airborne(Cat& c, float dt);
+    void kickToys(Cat& c);
+    Pose targetPose(const Cat& c) const;
+    Eyes eyes(const Cat& c) const;
+    void meow(Cat& c, int word); // 0 "meow", 1 "mew", 2 "mrrr"
+    float headX(const Cat& c) const;
+    float headY(const Cat& c) const;
+    void blendPose(Cat& c, float dt);
+    void renderCat(Cat& c, Sprite& cv, std::vector<IRect>& rects);
+
+    // Mom.
+    void setState(CatState s, float dur, float blend = 0.12f) { setState(cat_, s, dur, blend); }
+    bool moveToward(float tx, float speed, float dt) { return moveToward(cat_, tx, speed, dt); }
+    bool airborne(float dt) { return airborne(cat_, dt); }
+    void meow(int word) { meow(cat_, word); }
+    float headX() const { return headX(cat_); }
+    float headY() const { return headY(cat_); }
     void updateCat(float dt);
     void updateToys(float dt);
     void updateParticles(float dt);
@@ -105,15 +140,14 @@ private:
     void startle();
     void land();
     void afterLand();
-    bool moveToward(float tx, float speed, float dt);
-    bool airborne(float dt);
-    void kickToys();
-    Pose targetPose() const;
-    Eyes eyes() const;
-    void spawn(PKind k, float x, float y);
-    void meow(int word); // 0 "meow", 1 "mew", 2 "mrrr"
-    float headX() const;
-    float headY() const;
+
+    // Kittens.
+    void updateKitten(Cat& k, int idx, float dt);
+    void kittenThink(Cat& k, int idx, float dt);
+    void kittenDecide(Cat& k);
+    void kittenPounce(Cat& k, float targetX, float vy);
+
+    void spawn(PKind k, float x, float y, int facing = 0);
     float clampX(float x) const;
 
     int w_ = 640;
@@ -122,16 +156,15 @@ private:
     float time_ = 0;
     MouseInfo mouse_;
     Cat cat_;
+    std::vector<Cat> kittens_;
     std::vector<Toy> toys_;
     std::vector<Particle> particles_;
     Garden garden_;
     Rng rng_;
     enum class Drag { None, Cat, Toy } drag_ = Drag::None;
-    int dragToy_ = -1;
+    int dragToy_ = -1, dragCat_ = 0;
 
-    Sprite catSprite_, tmp_;
-    int catDX_ = 0, catDY_ = 0;
-    bool catFlip_ = false;
+    Sprite tmp_;
 };
 
 // Renders a sitting cat into a 32x32 premultiplied BGRA buffer (for the tray icon).

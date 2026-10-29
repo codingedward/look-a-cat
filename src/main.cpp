@@ -26,7 +26,7 @@ constexpr const wchar_t* kAppName = L"LookACat";
 
 enum MenuId : UINT {
     ID_YARN = 100, ID_TOYMOUSE, ID_CLEAR, ID_NAP, ID_WAKE, ID_AUTOSTART, ID_EXIT,
-    ID_COLOR0 = 200, ID_SIZE0 = 300, ID_ACTIVITY0 = 400, ID_GARDEN0 = 500, ID_REPLANT = 510,
+    ID_COLOR0 = 200, ID_SIZE0 = 300, ID_ACTIVITY0 = 400, ID_GARDEN0 = 500, ID_REPLANT = 510, ID_KITTENS0 = 600,
 };
 
 constexpr const wchar_t* kGardenPartNames[] = { L"Grass", L"Flowers", L"Tree" }; // bit i of GardenParts
@@ -53,7 +53,7 @@ LARGE_INTEGER g_freq, g_last;
 float g_housekeep = 0;
 
 enum class Press { None, Cat, Toy } g_press = Press::None;
-int g_pressToy = -1;
+int g_pressToy = -1, g_pressCat = -1;
 POINT g_pressPt{};
 bool g_dragging = false;
 
@@ -61,6 +61,54 @@ DWORD RegGetDword(const wchar_t* name, DWORD def) {
     DWORD v = 0, sz = sizeof(v);
     return RegGetValueW(HKEY_CURRENT_USER, kRegKey, name, RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS ? v : def;
 }
+
+// Optional profiling (build with -DLOOKACAT_PERF): every 10 s appends per-tick averages to
+// %TEMP%\lookacat-perf.txt so frame costs can be compared across changes.
+#ifdef LOOKACAT_PERF
+struct PerfStats {
+    double update = 0, renderCat = 0, renderGarden = 0, upload = 0, uploadPx = 0;
+    int ticks = 0, pushes = 0;
+    LARGE_INTEGER start{};
+} g_perf;
+struct PerfScope {
+    double& acc;
+    LARGE_INTEGER t0;
+    explicit PerfScope(double& a) : acc(a) { QueryPerformanceCounter(&t0); }
+    ~PerfScope() {
+        LARGE_INTEGER t1, f;
+        QueryPerformanceCounter(&t1);
+        QueryPerformanceFrequency(&f);
+        acc += double(t1.QuadPart - t0.QuadPart) * 1000.0 / double(f.QuadPart);
+    }
+};
+#define PERF_SCOPE(field) PerfScope perfScope_##field(g_perf.field)
+#define PERF_COUNT(field, n) (g_perf.field += (n))
+void PerfTick() {
+    LARGE_INTEGER now, f;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&f);
+    if (!g_perf.start.QuadPart) g_perf.start = now;
+    ++g_perf.ticks;
+    if (double(now.QuadPart - g_perf.start.QuadPart) / double(f.QuadPart) < 10) return;
+    wchar_t path[MAX_PATH];
+    GetTempPathW(MAX_PATH, path);
+    lstrcatW(path, L"lookacat-perf.txt");
+    FILE* fp = nullptr;
+    if (_wfopen_s(&fp, path, L"a") == 0 && fp) {
+        const double n = g_perf.ticks;
+        fprintf(fp, "ticks %d  update %.3f ms  renderCat %.3f ms  renderGarden %.3f ms  upload %.3f ms (%.1f pushes, %.0f kpx)\n",
+                g_perf.ticks, g_perf.update / n, g_perf.renderCat / n, g_perf.renderGarden / n, g_perf.upload / n,
+                g_perf.pushes / n, g_perf.uploadPx / n / 1000);
+        fclose(fp);
+    }
+    g_perf = PerfStats{};
+    g_perf.start = now;
+}
+#else
+#define PERF_SCOPE(field)
+#define PERF_COUNT(field, n)
+void PerfTick() {}
+#endif
 void RegSetDword(const wchar_t* name, DWORD v) {
     RegSetKeyValueW(HKEY_CURRENT_USER, kRegKey, name, REG_DWORD, &v, sizeof(v));
 }
@@ -188,6 +236,9 @@ struct Layer {
             }
             for (const IRect& r : dirty) {
                 if (!changed(r)) continue;
+                PERF_SCOPE(upload);
+                PERF_COUNT(pushes, 1);
+                PERF_COUNT(uploadPx, double(r.x1 - r.x0) * (r.y1 - r.y0) * g_scale * g_scale);
                 upscale(r);
                 GdiFlush();
                 RECT rc{ r.x0 * g_scale, r.y0 * g_scale, r.x1 * g_scale, r.y1 * g_scale };
@@ -203,14 +254,22 @@ Layer g_catLayer, g_gardenLayer;
 
 void PresentCat(bool full) {
     std::vector<IRect> rects;
-    g_catLayer.canvas.clear();
-    g_world.render(g_catLayer.canvas, rects);
+    {
+        PERF_SCOPE(renderCat);
+        g_catLayer.canvas.clear();
+        g_world.render(g_catLayer.canvas, rects);
+    }
     g_catLayer.present(rects, full, true);
 }
 
 void PresentGarden(bool full) {
     std::vector<IRect> rects;
-    if (g_world.garden().render(g_gardenLayer.canvas, rects, full)) g_gardenLayer.present(rects, full, false);
+    bool changed;
+    {
+        PERF_SCOPE(renderGarden);
+        changed = g_world.garden().render(g_gardenLayer.canvas, rects, full);
+    }
+    if (changed) g_gardenLayer.present(rects, full, false);
 }
 
 void Present(bool full) {
@@ -333,6 +392,10 @@ void ShowMenu() {
     const wchar_t* sizeNames[] = { L"Small", L"Medium", L"Large" };
     for (int i = 0; i < 3; ++i)
         AppendMenuW(sizes, MF_STRING | (g_sizeSetting == i ? MF_CHECKED : 0), ID_SIZE0 + i, sizeNames[i]);
+    HMENU kittens = CreatePopupMenu();
+    const wchar_t* kittenNames[] = { L"None", L"One", L"Two" };
+    for (int i = 0; i < 3; ++i)
+        AppendMenuW(kittens, MF_STRING | (g_world.kittenCount() == i ? MF_CHECKED : 0), ID_KITTENS0 + i, kittenNames[i]);
     HMENU garden = CreatePopupMenu();
     for (int i = 0; i < 3; ++i)
         AppendMenuW(garden, MF_STRING | ((g_gardenParts >> i) & 1 ? MF_CHECKED : 0), ID_GARDEN0 + i, kGardenPartNames[i]);
@@ -346,6 +409,7 @@ void ShowMenu() {
     if (g_world.sleeping()) AppendMenuW(m, MF_STRING, ID_WAKE, L"Wake up");
     else AppendMenuW(m, MF_STRING, ID_NAP, L"Nap time");
     AppendMenuW(m, MF_POPUP, UINT_PTR(activity), L"Activity");
+    AppendMenuW(m, MF_POPUP, UINT_PTR(kittens), L"Kittens");
     AppendMenuW(m, MF_POPUP, UINT_PTR(garden), L"Garden");
     AppendMenuW(m, MF_POPUP, UINT_PTR(colors), L"Color");
     AppendMenuW(m, MF_POPUP, UINT_PTR(sizes), L"Size");
@@ -373,6 +437,11 @@ void OnCommand(UINT id) {
         g_activitySetting = int(id - ID_ACTIVITY0);
         g_world.activity = kActivityLevels[g_activitySetting];
         RegSetDword(L"Activity", g_activitySetting);
+        return;
+    }
+    if (id >= ID_KITTENS0 && id < ID_KITTENS0 + 3) {
+        g_world.setKittens(int(id - ID_KITTENS0));
+        RegSetDword(L"Kittens", id - ID_KITTENS0);
         return;
     }
     if (id >= ID_GARDEN0 && id < ID_GARDEN0 + 3) {
@@ -440,8 +509,12 @@ void Tick() {
     POINT pt;
     bool valid = GetCursorPos(&pt) != 0;
     g_world.feedMouse(valid, float(pt.x - g_winX) / g_scale, float(pt.y - g_winY) / g_scale, dt);
-    g_world.update(dt);
+    {
+        PERF_SCOPE(update);
+        g_world.update(dt);
+    }
     Present(false);
+    PerfTick();
     SetTick(g_world.busy() ? FAST_TICK_MS : SLOW_TICK_MS);
 }
 
@@ -472,7 +545,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         int lx = GET_X_LPARAM(lp) / g_scale, ly = GET_Y_LPARAM(lp) / g_scale;
         g_pressPt = POINT{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         g_dragging = false;
-        if (g_world.hitCat(lx, ly)) g_press = Press::Cat;
+        if ((g_pressCat = g_world.hitCat(lx, ly)) >= 0) g_press = Press::Cat;
         else if ((g_pressToy = g_world.hitToy(lx, ly)) >= 0) g_press = Press::Toy;
         else g_press = Press::None;
         if (g_press != Press::None) SetCapture(hwnd);
@@ -484,7 +557,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int th = 2 * g_scale;
             if (dx * dx + dy * dy > th * th) {
                 g_dragging = true;
-                if (g_press == Press::Cat) g_world.beginDragCat();
+                if (g_press == Press::Cat) g_world.beginDragCat(g_pressCat);
                 else g_world.beginDragToy(g_pressToy);
                 SetTick(FAST_TICK_MS);
             }
@@ -497,7 +570,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_dragging = false;
         if (GetCapture() == hwnd) ReleaseCapture();
         if (dragged) g_world.endDrag();
-        else if (p == Press::Cat) g_world.onCatClicked();
+        else if (p == Press::Cat) g_world.onCatClicked(g_pressCat);
         else if (p == Press::Toy) g_world.pokeToy(g_pressToy);
         SetTick(FAST_TICK_MS);
         return 0;
@@ -571,6 +644,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     Layout();
     g_world.reset(g_lw, 16, uint32_t(GetTickCount64() ^ uint64_t(time(nullptr))));
+    g_world.setKittens(int(std::min<DWORD>(RegGetDword(L"Kittens", 2), 2)));
     Layout();
     UpdateTrayIcon(true);
 

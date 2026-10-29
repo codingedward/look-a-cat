@@ -1,5 +1,6 @@
 # Builds LookACat.exe with MSVC (no CMake required). Output: .\bin\LookACat.exe
-param([switch]$Debug)
+# -Perf adds frame-cost logging to %TEMP%\lookacat-perf.txt.
+param([switch]$Debug, [switch]$Perf)
 $ErrorActionPreference = 'Stop'
 
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -10,6 +11,7 @@ $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
 $root = $PSScriptRoot
 New-Item -ItemType Directory -Force "$root\bin", "$root\obj" | Out-Null
 $opt = if ($Debug) { '/Od /Zi /MTd' } else { '/O2 /GL /MT /DNDEBUG' }
+if ($Perf) { $opt += ' /DLOOKACAT_PERF' }
 $lnk = if ($Debug) { '/DEBUG' } else { '/LTCG /OPT:REF /OPT:ICF' }
 
 $cmd = "call `"$vcvars`" >nul && cl /nologo /std:c++17 /W4 /permissive- /EHsc /fp:fast $opt " +

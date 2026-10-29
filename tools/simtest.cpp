@@ -17,6 +17,7 @@ int main(int argc, char** argv) {
     World w;
     const int width = 1280;
     w.reset(width, 24, 1234);
+    w.setKittens(2);
     w.garden().generate(width, World::kStripH - 1, GardenAll, 7);
     w.activity = argc > 1 ? float(std::atof(argv[1])) : 0.55f;
     Sprite canvas, gardenCanvas, fullCanvas;
@@ -56,11 +57,18 @@ int main(int argc, char** argv) {
         if (i % 4000 == 1560) { mx += 50; my = 5; w.feedMouse(true, mx, my, dt); w.endDrag(); }
         if (i % 3500 == 2000 && w.hasToys()) w.beginDragToy(0);
         if (i % 3500 == 2030) { w.feedMouse(true, mx + 30, my - 20, dt); w.endDrag(); }
+        if (i % 3000 == 1700) w.onCatClicked(1 + (i / 3000) % 2);
+        if (i % 4000 == 2500) w.beginDragCat(1 + (i / 4000) % 2);
+        if (i % 4000 == 2560) { mx -= 40; my = 10; w.feedMouse(true, mx, my, dt); w.endDrag(); }
+        if (i % 20000 == 3000) w.setKittens((i / 20000) % 2 ? 2 : 1); // alternate between one and two kittens
 
         w.update(dt);
         const Cat& c = w.cat();
         bool ok = std::isfinite(c.x) && std::isfinite(c.y) && c.x >= 13.9f && c.x <= width - 13.9f &&
                   c.y <= w.groundY() + 0.01f && c.energy >= 0 && c.energy <= 100;
+        for (const Cat& k : w.kittens())
+            ok = ok && std::isfinite(k.x) && std::isfinite(k.y) && k.x >= 13.9f && k.x <= width - 13.9f &&
+                 k.y <= w.groundY() + 0.01f && k.energy >= 0 && k.energy <= 100;
         for (const Toy& toy : w.toys())
             ok = ok && std::isfinite(toy.x) && std::isfinite(toy.y) && toy.y <= w.groundY() - toy.r + 0.01f;
         if (!ok && failures++ < 10) std::printf("invariant failed t=%.1f state=%s x=%.1f y=%.1f\n", t, Name(c.state), c.x, c.y);
@@ -108,10 +116,12 @@ int main(int argc, char** argv) {
     std::printf("garden: %d animated frames compared, %d mismatches\n", gardenFrames, gardenMismatches);
     std::printf("activity %.2f\n", w.activity);
     int sniffs = 0, naps = 0, tree_naps = 0, bugChases = 0, perches = 0, zaps = 0, maxBugs = 0, meows = 0;
+    int kModes[6] = {}, cuddles = 0, kittenMaxStuck = 0;
     {
         // Pace when left completely alone: no cursor, toys or clicks.
         World q;
         q.reset(width, 24, 99);
+        q.setKittens(2);
         q.garden().generate(width, World::kStripH - 1, GardenAll, 11);
         q.activity = w.activity;
         q.feedMouse(false, 0, 0, dt);
@@ -120,8 +130,23 @@ int main(int argc, char** argv) {
         Goal lastGoal = Goal::None;
         bool lastPerched = false;
         float lastMeow = 0;
+        KMode lastMode[2] = { KMode::Follow, KMode::Follow };
+        CatState lastKState[2] = { CatState::Sit, CatState::Sit };
+        int kStuck[2] = {};
         for (int i = 0; i < int(3 * 3600 / dt); ++i) {
             q.update(dt);
+            if (i == int(3600 / dt)) q.addToy(ToyKind::Yarn); // an hour in, leave a toy lying around
+            for (int k = 0; k < 2; ++k) {
+                const Cat& kit = q.kittens()[k];
+                if (kit.kmode != lastMode[k]) { kModes[int(kit.kmode)]++; lastMode[k] = kit.kmode; }
+                if (kit.state != lastKState[k]) {
+                    if (kit.state == CatState::Sleep && q.sleeping() && std::fabs(kit.x - q.cat().x) < 24) ++cuddles;
+                    lastKState[k] = kit.state;
+                    kStuck[k] = 0;
+                } else if (kit.state != CatState::Sleep) {
+                    kittenMaxStuck = std::max(kittenMaxStuck, ++kStuck[k]);
+                }
+            }
             if (q.cat().meowTimer > lastMeow + 0.01f) ++meows;
             lastMeow = q.cat().meowTimer;
             if (q.cat().goal == Goal::Bug && lastGoal != Goal::Bug) ++bugChases;
@@ -148,10 +173,14 @@ int main(int argc, char** argv) {
         std::printf("alone: %d bug chases, %d bee zaps, %d butterfly perches on the cat, up to %d bugs at once\n",
                     bugChases, zaps, perches, maxBugs);
         std::printf("alone: %d meows in 3 hours\n", meows);
+        std::printf("kittens: %d wrestles, %d tail pounces, %d toy plays, %d bug chases, %d naps curled up with mom; "
+                    "longest awake state %.0fs\n", kModes[int(KMode::Wrestle)], kModes[int(KMode::TailPounce)],
+                    kModes[int(KMode::Toy)], kModes[int(KMode::Bug)], cuddles, kittenMaxStuck * dt);
     }
     bool pass = failures == 0 && timeIn[CatState::Sleep] > 0 && playFrames > 0 && huntFrames > 0 && maxStuck * dt < 120 &&
                 gardenFrames > 0 && gardenMismatches == 0 && sniffs > 0 && tree_naps > 0 && bugChases > 0 && perches > 0 &&
-                meows > 0;
+                meows > 0 && kModes[int(KMode::Wrestle)] > 0 && kModes[int(KMode::TailPounce)] > 0 &&
+                kModes[int(KMode::Toy)] > 0 && cuddles > 0 && kittenMaxStuck * dt < 120;
     {
         // Turning garden parts off must only remove plants, never move the remaining ones.
         Garden all, grass, noFlowers;

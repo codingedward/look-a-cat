@@ -8,6 +8,7 @@ constexpr float kGravity = 520.f;
 constexpr float kWalk = 28.f;
 constexpr float kRun = 78.f;
 constexpr int kCatW = 64, kCatH = 56, kCatOX = 32, kCatOY = 50;
+constexpr float kKittenScale = 0.62f, kKittenHead = 0.82f;
 constexpr size_t kMaxToys = 6;
 
 float Lerp(float a, float b, float t) { return a + (b - a) * t; }
@@ -212,42 +213,50 @@ Pose PoseStretch() {
 
 // ---------------------------------------------------------------- drawing
 
-void DrawCat(Sprite& s, const Pose& p, Eyes eyes, float lookX, float lookY, float t, bool stripes, bool clampTail) {
+// Body proportions: kittens are drawn smaller with a relatively bigger head, and a lighter coat
+// is a palette remap so kittens can differ from mom without extra colors.
+struct CatLook {
+    float scale = 1, head = 1;
+    bool stripes = true, lightCoat = false;
+};
+
+void DrawCat(Sprite& s, const Pose& p, Eyes eyes, float lookX, float lookY, float t, const CatLook& look, bool clampTail) {
     s.clear();
-    const float ox = kCatOX, oy = kCatOY;
-    auto X = [&](float v) { return ox + v; };
-    auto Y = [&](float v) { return oy + v; };
+    const float ox = kCatOX, oy = kCatOY, S = look.scale, H = look.head;
+    auto X = [&](float v) { return ox + v * S; };
+    auto Y = [&](float v) { return oy + v * S; };
     const bool legs = p.legsVis > 0.5f;
+    const float legR = std::max(1.0f, 1.4f * S), pawR = std::max(0.9f, 1.2f * S);
 
     if (legs) {
         for (int i : { 1, 3 }) {
             const Leg& l = p.legs[i];
-            s.capsule(X(l.tx), Y(l.ty), X(l.fx), Y(l.fy), 1.4f, P_FUR_DARK);
+            s.capsule(X(l.tx), Y(l.ty), X(l.fx), Y(l.fy), legR, P_FUR_DARK);
         }
     }
 
     auto tail = [&] {
         float x = p.tailX, y = p.tailY, a = p.tailAng;
         const int n = 7;
-        const float seg = 1.9f;
+        const float seg = 1.9f, r = std::max(0.8f, p.tailR * S);
         for (int i = 0; i < n; ++i) {
             a += p.tailCurl + p.tailSway * 0.22f * std::sin(t * 2.4f - i * 0.6f);
             float nx = x - std::cos(a) * seg, ny = y - std::sin(a) * seg;
             if (clampTail) ny = std::min(ny, -1.2f);
             bool tip = i >= n - 2;
-            s.capsule(X(x), Y(y), X(nx), Y(ny), p.tailR * (tip ? 0.9f : 1.0f), tip ? P_FUR_DARK : P_FUR);
+            s.capsule(X(x), Y(y), X(nx), Y(ny), r * (tip ? 0.9f : 1.0f), tip ? P_FUR_DARK : P_FUR);
             x = nx; y = ny;
         }
     };
     if (p.tailFront < 0.5f) tail();
 
-    s.ellipse(X(p.bx), Y(p.by), p.brx, p.bry, p.bang, P_FUR);
+    s.ellipse(X(p.bx), Y(p.by), p.brx * S, p.bry * S, p.bang, P_FUR);
     const float cs = std::cos(p.bang), sn = std::sin(p.bang);
     {
         float d = p.bry * 0.45f;
-        s.ellipse(X(p.bx - sn * d + 0.5f), Y(p.by + cs * d), p.brx * 0.65f, p.bry * 0.5f, p.bang, P_FUR_LIGHT);
+        s.ellipse(X(p.bx - sn * d + 0.5f), Y(p.by + cs * d), p.brx * 0.65f * S, p.bry * 0.5f * S, p.bang, P_FUR_LIGHT);
     }
-    if (stripes && p.brx >= p.bry) {
+    if (look.stripes && p.brx >= p.bry) {
         for (int k = -1; k <= 1; ++k) {
             float u = k * 3.2f - 0.5f;
             float v0 = -p.bry * 0.9f, v1 = -p.bry * 0.4f;
@@ -256,28 +265,30 @@ void DrawCat(Sprite& s, const Pose& p, Eyes eyes, float lookX, float lookY, floa
         }
     }
 
-    if (p.hauR > 0.3f) s.circle(X(p.hauX), Y(p.hauY), p.hauR, P_FUR);
+    if (p.hauR > 0.3f) s.circle(X(p.hauX), Y(p.hauY), p.hauR * S, P_FUR);
 
     if (legs) {
         for (int i : { 0, 2 }) {
             const Leg& l = p.legs[i];
-            s.capsule(X(l.tx), Y(l.ty), X(l.fx), Y(l.fy), 1.4f, P_FUR);
-            s.circle(X(l.fx), Y(l.fy), 1.2f, P_FUR_LIGHT);
+            s.capsule(X(l.tx), Y(l.ty), X(l.fx), Y(l.fy), legR, P_FUR);
+            s.circle(X(l.fx), Y(l.fy), pawR, P_FUR_LIGHT);
         }
     }
 
-    // head
-    const float hx = X(p.hx), hy = Y(p.hy), eb = p.earsBack;
-    s.tri(hx - 4.4f, hy - 1.2f, hx - 0.6f, hy - 4.7f, hx - 4.0f - eb * 2.0f, hy - 8.4f + eb * 3.2f, P_FUR);
-    s.tri(hx + 0.4f, hy - 4.9f, hx + 4.2f, hy - 2.4f, hx + 2.9f - eb * 2.6f, hy - 8.6f + eb * 3.2f, P_FUR);
-    s.tri(hx + 1.3f, hy - 4.4f, hx + 3.4f, hy - 3.0f, hx + 2.7f - eb * 2.4f, hy - 6.9f + eb * 2.8f, P_PINK);
-    s.circle(hx, hy, 5.0f, P_FUR);
-    s.ellipse(hx + 2.6f, hy + 2.1f, 2.5f, 1.7f, 0, P_FUR_LIGHT);
-    s.setf(hx + 4.3f, hy + 0.9f, P_PINK);
+    // head (kittens get a bigger head relative to the body, lifted a touch so it doesn't swallow the neck)
+    const float hx = X(p.hx), hy = Y(p.hy) - (H - S) * 3, eb = p.earsBack;
+    auto HX = [&](float v) { return hx + v * H; };
+    auto HY = [&](float v) { return hy + v * H; };
+    s.tri(HX(-4.4f), HY(-1.2f), HX(-0.6f), HY(-4.7f), HX(-4.0f - eb * 2.0f), HY(-8.4f + eb * 3.2f), P_FUR);
+    s.tri(HX(0.4f), HY(-4.9f), HX(4.2f), HY(-2.4f), HX(2.9f - eb * 2.6f), HY(-8.6f + eb * 3.2f), P_FUR);
+    s.tri(HX(1.3f), HY(-4.4f), HX(3.4f), HY(-3.0f), HX(2.7f - eb * 2.4f), HY(-6.9f + eb * 2.8f), P_PINK);
+    s.circle(hx, hy, 5.0f * H, P_FUR);
+    s.ellipse(HX(2.6f), HY(2.1f), 2.5f * H, 1.7f * H, 0, P_FUR_LIGHT);
+    s.setf(HX(4.3f), HY(0.9f), P_PINK);
 
     const int lx = int(std::lround(lookX)), ly = int(std::lround(lookY));
-    const float exs[2] = { hx - 1.6f, hx + 2.4f };
-    const float ey = hy - 1.2f;
+    const float exs[2] = { HX(-1.6f), HX(2.4f) };
+    const float ey = HY(-1.2f);
     for (float exf : exs) {
         int x = int(std::floor(exf)), y = int(std::floor(ey));
         switch (eyes) {
@@ -296,18 +307,24 @@ void DrawCat(Sprite& s, const Pose& p, Eyes eyes, float lookX, float lookY, floa
         }
     }
     if (p.mouth > 0.5f) {
-        s.circle(hx + 3.2f, hy + 3.2f, 1.2f, P_OUTLINE);
-        s.setf(hx + 3.2f, hy + 3.6f, P_PINK);
+        s.circle(HX(3.2f), HY(3.2f), 1.2f * H, P_OUTLINE);
+        s.setf(HX(3.2f), HY(3.6f), P_PINK);
     }
     if (p.tongue > 0.5f) {
-        s.setf(hx + 4.6f, hy + 3.0f, P_PINK);
-        s.setf(hx + 4.6f, hy + 3.9f, P_PINK);
+        s.setf(HX(4.6f), HY(3.0f), P_PINK);
+        s.setf(HX(4.6f), HY(3.9f), P_PINK);
     }
 
     if (p.tailFront >= 0.5f) tail();
+    if (look.lightCoat) {
+        for (uint8_t& v : s.px) {
+            if (v == P_FUR) v = P_FUR_LIGHT;
+            else if (v == P_FUR_DARK) v = P_FUR;
+            else if (v == P_FUR_LIGHT) v = P_WHITE;
+        }
+    }
     s.outline(P_OUTLINE);
 }
-
 void DrawYarn(Sprite& s, const Toy& t) {
     s.resize(16, 16);
     const float c = 8, r = t.r;
@@ -384,12 +401,14 @@ void World::reset(int width, float taskbarH, uint32_t seed) {
     rng_.s ^= uint64_t(seed) * 0x2545F4914F6CDD1Dull;
     rng_.next();
     resize(width, taskbarH);
+    const int kittens = int(kittens_.size());
+    kittens_.clear();
     cat_ = Cat{};
     cat_.x = std::max(40.f, w_ * 0.3f);
     cat_.y = groundY_;
     cat_.pose = cat_.from = PoseStand();
-    catSprite_.resize(kCatW, kCatH);
     setState(CatState::Sit, 3);
+    setKittens(kittens);
 }
 
 void World::resize(int width, float taskbarH) {
@@ -399,6 +418,7 @@ void World::resize(int width, float taskbarH) {
     groundY_ = float(kStripH - 1);
     cat_.x = clampX(ratio * w_);
     cat_.targetX = clampX(cat_.targetX);
+    for (size_t i = 0; i < kittens_.size(); ++i) kittens_[i].x = clampX(cat_.x - cat_.facing * (24.f + 14.f * i));
     for (Toy& t : toys_) t.x = std::clamp(t.x, t.r, w_ - t.r);
 }
 
@@ -420,8 +440,7 @@ void World::feedMouse(bool valid, float x, float y, float dt) {
     m.x = x; m.y = y;
 }
 
-void World::setState(CatState s, float dur, float blend) {
-    Cat& c = cat_;
+void World::setState(Cat& c, CatState s, float dur, float blend) {
     c.from = c.pose;
     c.blendT = 0;
     c.blendDur = blend;
@@ -432,41 +451,46 @@ void World::setState(CatState s, float dur, float blend) {
     if (s != CatState::Walk) c.afterWalk = AfterWalk::None;
 }
 
-void World::spawn(PKind k, float x, float y) {
+void World::spawn(PKind k, float x, float y, int facing) {
+    const float f = float(facing ? facing : cat_.facing);
     if (particles_.size() > 40) return;
     Particle p{ k, x, y, 0, 0, 1, 1 };
     switch (k) {
     case PKind::Heart: p.vy = -14; p.life = p.maxLife = 1.4f; break;
-    case PKind::Z: p.vx = 4 * float(cat_.facing); p.vy = -7; p.life = p.maxLife = 2.4f; break;
+    case PKind::Z: p.vx = 4 * f; p.vy = -7; p.life = p.maxLife = 2.4f; break;
     case PKind::Exclaim: p.life = p.maxLife = 0.8f; break;
     case PKind::Dust: p.vx = rng_.range(-12, 12); p.vy = -rng_.range(2, 6); p.life = p.maxLife = 0.4f; break;
-    case PKind::Word: p.vx = 3 * float(cat_.facing); p.vy = -9; p.life = p.maxLife = 1.6f; break;
+    case PKind::Word: p.vx = 3 * f; p.vy = -9; p.life = p.maxLife = 1.6f; break;
     }
     particles_.push_back(p);
 }
 
-void World::meow(int word) {
-    Cat& c = cat_;
+void World::meow(Cat& c, int word) {
     static const float mouthOpen[] = { 0.7f, 0.35f, 0.45f };
     const size_t before = particles_.size();
-    spawn(PKind::Word, headX() + c.facing * 5, headY() - 9);
+    spawn(PKind::Word, headX(c) + c.facing * 5 * (c.kitten ? 0.7f : 1.f), headY(c) - (c.kitten ? 6.f : 9.f), c.facing);
     if (particles_.size() == before) return; // particle cap reached
     particles_.back().word = uint8_t(word % 3);
     c.meowTimer = mouthOpen[word % 3];
 }
 
-float World::headX() const { return cat_.x + cat_.facing * cat_.pose.hx; }
-float World::headY() const { return cat_.y + cat_.pose.hy; }
+float World::headX(const Cat& c) const { return c.x + c.facing * c.pose.hx * (c.kitten ? kKittenScale : 1.f); }
+float World::headY(const Cat& c) const { return c.y + c.pose.hy * (c.kitten ? kKittenScale : 1.f); }
 
 void World::update(float dt) {
     time_ += dt;
     updateToys(dt);
     updateCat(dt);
+    for (size_t i = 0; i < kittens_.size(); ++i) updateKitten(kittens_[i], int(i), dt);
     updateParticles(dt);
 
     // Things moving along the ground brush the plants aside.
     const Cat& c = cat_;
     if (c.curSpeed > 0 && c.y >= groundY_ - 0.5f) garden_.push(c.x, 9, c.facing * c.curSpeed, dt);
+    for (const Cat& k : kittens_) {
+        if (k.curSpeed > 0 && k.y >= groundY_ - 0.5f) garden_.push(k.x, 5, k.facing * k.curSpeed * 0.7f, dt);
+        if (k.curSpeed > 40) garden_.scareBugs(k.x, groundY_ - 6, 12);
+    }
     for (const Toy& t : toys_)
         if (!t.held && t.y >= groundY_ - t.r - 1 && std::fabs(t.vx) > 3) garden_.push(t.x, t.r, t.vx, dt);
     if (c.curSpeed > 40) garden_.scareBugs(c.x, groundY_ - 8, 16);
@@ -518,19 +542,17 @@ void World::updateParticles(float dt) {
                      particles_.end());
 }
 
-void World::kickToys() {
-    Cat& c = cat_;
+void World::kickToys(Cat& c) {
     for (Toy& t : toys_) {
         if (t.held || t.y + t.r < groundY_ - 2) continue;
-        if (std::fabs(t.x - (c.x + c.facing * 11)) < t.r + 1.5f && t.vx * c.facing < c.curSpeed + 10) {
+        if (std::fabs(t.x - (c.x + c.facing * (c.kitten ? 7 : 11))) < t.r + 1.5f && t.vx * c.facing < c.curSpeed + 10) {
             t.vx = c.facing * (c.curSpeed * 1.4f + 25);
             t.vy = -rng_.range(20, 60);
         }
     }
 }
 
-bool World::moveToward(float tx, float speed, float dt) {
-    Cat& c = cat_;
+bool World::moveToward(Cat& c, float tx, float speed, float dt) {
     tx = clampX(tx);
     float d = tx - c.x;
     if (std::fabs(d) < 1.0f) return true;
@@ -538,13 +560,13 @@ bool World::moveToward(float tx, float speed, float dt) {
     float step = std::min(std::fabs(d), speed * dt);
     c.x = clampX(c.x + c.facing * step);
     c.curSpeed = speed;
-    c.phase += speed * dt * (speed > 40 ? 0.26f : 0.48f);
-    kickToys();
+    // Shorter legs take more steps for the same distance.
+    c.phase += speed * dt * (speed > 40 ? 0.26f : 0.48f) / (c.kitten ? kKittenScale : 1.f);
+    kickToys(c);
     return std::fabs(tx - c.x) < 1.0f;
 }
 
-bool World::airborne(float dt) {
-    Cat& c = cat_;
+bool World::airborne(Cat& c, float dt) {
     c.vy += kGravity * dt;
     c.x += c.vx * dt;
     c.y += c.vy * dt;
@@ -556,7 +578,7 @@ bool World::airborne(float dt) {
         float impact = c.vy;
         c.y = groundY_;
         if (impact > 120) { spawn(PKind::Dust, c.x - 6, groundY_ - 1); spawn(PKind::Dust, c.x + 6, groundY_ - 1); }
-        garden_.impulse(c.x, 18, impact / 60);
+        garden_.impulse(c.x, c.kitten ? 12.f : 18.f, impact / (c.kitten ? 90 : 60));
         return true;
     }
     return false;
@@ -999,23 +1021,343 @@ void World::updateCat(float dt) {
         break;
     }
 
-    // pose
+    blendPose(c, dt);
+}
+
+void World::blendPose(Cat& c, float dt) {
     c.blendT += dt;
-    Pose target = targetPose();
+    Pose target = targetPose(c);
     if (c.grumpy > 0) target.earsBack = std::max(target.earsBack, 0.8f);
     if (c.meowTimer > 0) { c.meowTimer -= dt; target.mouth = 1; target.tongue = 0; }
     c.pose = c.blendT >= c.blendDur ? target : LerpPose(c.from, target, Smooth(c.blendT / c.blendDur));
 }
 
-Pose World::targetPose() const {
-    const Cat& c = cat_;
+// ---------------------------------------------------------------- kittens
+
+void World::setKittens(int count) {
+    count = std::clamp(count, 0, 2);
+    if (drag_ == Drag::Cat && dragCat_ > count) { drag_ = Drag::None; dragCat_ = 0; }
+    while (int(kittens_.size()) > count) kittens_.pop_back();
+    while (int(kittens_.size()) < count) {
+        const int idx = int(kittens_.size());
+        Cat k;
+        k.kitten = true;
+        k.lightCoat = idx == 1; // the second kitten takes after the lighter side of the family
+        k.facing = cat_.facing;
+        k.x = clampX(cat_.x - cat_.facing * (24 + 14 * idx));
+        k.y = groundY_;
+        k.energy = rng_.range(60, 90);
+        k.playCd = rng_.range(5, 20);
+        k.blinkTimer = rng_.range(1, 4);
+        k.pose = k.from = PoseSit();
+        kittens_.push_back(k);
+        setState(kittens_.back(), CatState::Sit, 2);
+    }
+}
+
+void World::kittenPounce(Cat& k, float targetX, float vy) {
+    float d = targetX - k.x;
+    if (std::fabs(d) > 1) k.facing = d > 0 ? 1 : -1;
+    k.vy = vy;
+    float flight = 2 * std::fabs(vy) / kGravity;
+    k.vx = std::clamp(d / flight, -120.f, 120.f);
+    if (std::fabs(k.vx) < 15) k.vx = k.facing * 15.f;
+    setState(k, CatState::Pounce, 10, 0.08f);
+}
+
+void World::kittenDecide(Cat& k) {
+    if (k.kmode != KMode::Follow && k.kmode != KMode::Nap) setState(k, CatState::Chase, 30);
+    else setState(k, CatState::Sit, restDur(1.5f, 3));
+}
+
+void World::updateKitten(Cat& k, int idx, float dt) {
+    k.st += dt;
+    k.curSpeed = 0;
+    k.modeTime += dt;
+    k.playCd -= dt;
+    k.grumpy = std::max(0.f, k.grumpy - dt);
+
+    float drain = 0.12f;
+    switch (k.state) {
+    case CatState::Walk: drain = 0.25f; break;
+    case CatState::Run: case CatState::Chase: case CatState::Bat: drain = 0.7f; break;
+    case CatState::Pounce: case CatState::Crouch: drain = 1.0f; break;
+    case CatState::Sleep: drain = -1.6f; break;
+    default: break;
+    }
+    k.energy = std::clamp(k.energy - drain * dt, 0.f, 100.f);
+
+    k.blinkTimer -= dt;
+    if (k.blinkTimer <= 0) { k.blinkTimer = rng_.range(2, 6); k.blinkLeft = 0.13f; }
+    k.blinkLeft -= dt;
+
+    Cat* sib = kittens_.size() == 2 ? &kittens_[1 - idx] : nullptr;
+    const Cat& m = cat_;
+
+    // Kittens keep an eye on whatever they're interested in, mostly mom.
+    float lx = m.x, ly = m.y - 18;
+    if (k.kmode == KMode::Wrestle && sib) { lx = sib->x; ly = sib->y - 8; }
+    else if (k.kmode == KMode::Toy && k.toy >= 0 && k.toy < int(toys_.size())) { lx = toys_[k.toy].x; ly = toys_[k.toy].y; }
+    else if (const Bug* b = k.kmode == KMode::Bug ? garden_.bug(k.bugId) : nullptr) { lx = b->x; ly = b->y; }
+    k.lookTX = std::clamp((lx - k.x) * k.facing / 30.f, -1.f, 1.f);
+    k.lookTY = std::clamp((ly - (k.y - 11)) / 20.f, -1.f, 1.f);
+    const float lk = std::min(1.f, dt * 10);
+    k.lookX = Lerp(k.lookX, k.lookTX, lk);
+    k.lookY = Lerp(k.lookY, k.lookTY, lk);
+
+    switch (k.state) {
+    case CatState::Held:
+        k.facing = mouse_.vx > 30 ? 1 : (mouse_.vx < -30 ? -1 : k.facing);
+        k.x = std::clamp(mouse_.x, 14.f, w_ - 14.f);
+        k.y = std::clamp(mouse_.y + 15, 32.f, groundY_);
+        break;
+    case CatState::Pounce:
+        if (!k.batHit) {
+            if (k.kmode == KMode::Wrestle && sib && sib->y >= groundY_ - 0.5f && std::fabs(sib->x - k.x) < 9 &&
+                sib->state != CatState::Held && sib->state != CatState::Sleep) {
+                // Tumble: the sibling bounces away and the chase continues the other way round.
+                k.batHit = true;
+                sib->vx = (sib->x >= k.x ? 1 : -1) * rng_.range(40, 80);
+                sib->vy = -rng_.range(80, 120);
+                setState(*sib, CatState::Hop, 10, 0.06f);
+                spawn(PKind::Dust, sib->x, groundY_ - 1);
+            } else if (k.kmode == KMode::Bug) {
+                if (const Bug* b = garden_.bug(k.bugId)) {
+                    float bx = b->x - headX(k), by = b->y - headY(k);
+                    if (bx * bx + by * by < 49) { k.batHit = true; garden_.scareBugs(b->x, b->y, 2); }
+                }
+            }
+        }
+        [[fallthrough]];
+    case CatState::Hop:
+    case CatState::Fall:
+    case CatState::Startled:
+        if (airborne(k, dt)) {
+            if (k.state == CatState::Pounce) {
+                if (k.kmode == KMode::Toy && k.toy >= 0 && k.toy < int(toys_.size())) {
+                    Toy& t = toys_[k.toy];
+                    if (!t.held && std::fabs(t.x - (k.x + k.facing * 5)) < 7 + t.r) {
+                        t.vx = k.facing * rng_.range(50, 120);
+                        t.vy = -rng_.range(20, 70);
+                    }
+                } else if (k.kmode == KMode::TailPounce && std::fabs(k.x - (m.x - m.facing * 16)) < 10 && rng_.chance(0.12f) &&
+                           (m.state == CatState::Sit || m.state == CatState::Idle)) {
+                    meow(cat_, 2); // mom's patient "mrrr"
+                }
+            }
+            k.landedFrom = k.state;
+            k.vx = k.vy = 0;
+            setState(k, CatState::Land, 0.14f, 0.05f);
+        }
+        break;
+    case CatState::Land:
+        if (k.st >= k.dur) {
+            kittenDecide(k);
+            if (k.landedFrom == CatState::Fall && rng_.chance(0.5f)) meow(k, 1);
+        }
+        break;
+    case CatState::Crouch: {
+        float tx = k.pounceTarget;
+        if (k.kmode == KMode::Wrestle && sib) tx = sib->x;
+        else if (k.kmode == KMode::TailPounce) tx = m.x - m.facing * 16;
+        else if (k.kmode == KMode::Toy && k.toy >= 0 && k.toy < int(toys_.size())) tx = toys_[k.toy].x;
+        else if (const Bug* b = k.kmode == KMode::Bug ? garden_.bug(k.bugId) : nullptr) tx = b->x;
+        if (std::fabs(tx - k.x) > 1) k.facing = tx > k.x ? 1 : -1;
+        if (k.st >= k.dur) {
+            float vy = k.kmode == KMode::TailPounce ? -90.f : -110.f;
+            if (const Bug* b = k.kmode == KMode::Bug ? garden_.bug(k.bugId) : nullptr)
+                vy = -std::clamp(std::sqrt(2 * kGravity * std::max(groundY_ - b->y - 8, 4.f)), 100.f, 190.f);
+            kittenPounce(k, tx, vy);
+        }
+        break;
+    }
+    case CatState::Bat:
+        if (!k.batHit && k.st >= 0.18f && k.toy >= 0 && k.toy < int(toys_.size())) {
+            Toy& t = toys_[k.toy];
+            if (!t.held && std::fabs(t.x - (k.x + k.facing * 8)) < t.r + 5 && t.y > groundY_ - 16) {
+                t.vx = k.facing * rng_.range(60, 140);
+                t.vy = -rng_.range(40, 110);
+            }
+            k.batHit = true;
+        }
+        if (k.st >= k.dur) kittenDecide(k);
+        break;
+    case CatState::Happy:
+        if ((k.fxTimer -= dt) <= 0) {
+            k.fxTimer = 0.5f;
+            spawn(PKind::Heart, headX(k) + rng_.range(-2, 2), headY(k) - 6);
+        }
+        if (k.st >= k.dur) setState(k, CatState::Sit, restDur(1.5f, 3));
+        break;
+    case CatState::Yawn:
+        if (k.st >= k.dur) setState(k, CatState::Sleep, 0, 0.6f);
+        break;
+    case CatState::Sleep: {
+        if ((k.fxTimer -= dt) <= 0) {
+            k.fxTimer = rng_.range(2.2f, 3.2f);
+            spawn(PKind::Z, headX(k) + k.facing * 2, headY(k) - 5, k.facing);
+        }
+        const bool momAwake = m.state != CatState::Sleep && m.state != CatState::Yawn;
+        if (momAwake && k.energy > 60 && k.st > 6) {
+            k.kmode = KMode::Follow;
+            setState(k, CatState::Wake, 1.2f, 0.4f);
+        }
+        break;
+    }
+    case CatState::Wake:
+    case CatState::Stretch:
+        if (k.st >= k.dur) setState(k, CatState::Idle, restDur(1, 2), 0.3f);
+        break;
+    default:
+        kittenThink(k, idx, dt);
+        break;
+    }
+
+    blendPose(k, dt);
+}
+
+void World::kittenThink(Cat& k, int idx, float dt) {
+    const Cat& m = cat_;
+    Cat* sib = kittens_.size() == 2 ? &kittens_[1 - idx] : nullptr;
+    const bool momAsleep = m.state == CatState::Sleep || m.state == CatState::Yawn;
+    auto stopPlay = [&] { k.kmode = KMode::Follow; k.playCd = restDur(20, 60); };
+
+    if (k.energy < 25 || momAsleep) {
+        k.kmode = KMode::Nap;
+    } else if (k.kmode == KMode::Nap) {
+        k.kmode = KMode::Follow;
+    }
+    if (k.kmode != KMode::Follow && k.kmode != KMode::Nap && k.modeTime > k.modeLimit) stopPlay();
+
+    // Now and then, pick something to play at.
+    if (k.kmode == KMode::Follow && k.playCd <= 0 && k.energy > 40 && rng_.uni() < dt * 0.3f * activity) {
+        const bool canWrestle = sib && sib->kmode == KMode::Follow && std::fabs(sib->x - k.x) < 150 &&
+                                sib->state != CatState::Sleep && sib->state != CatState::Held && sib->energy > 35;
+        const bool canTail = (m.state == CatState::Sit || m.state == CatState::Idle || m.state == CatState::Groom) &&
+                             std::fabs(m.x - k.x) < 120;
+        int toy = -1;
+        for (size_t i = 0; i < toys_.size(); ++i)
+            if (!toys_[i].held && (toy < 0 || std::fabs(toys_[i].x - k.x) < std::fabs(toys_[toy].x - k.x))) toy = int(i);
+        const int bug = garden_.nearestBug(k.x, 150, 40);
+        const float w[] = { canWrestle ? 1.0f : 0.f, canTail ? 0.7f : 0.f, toy >= 0 ? 0.8f : 0.f, bug >= 0 ? 0.8f : 0.f };
+        const float total = w[0] + w[1] + w[2] + w[3];
+        if (total <= 0) {
+            k.playCd = 3;
+        } else {
+            float r = rng_.uni() * total;
+            int pick = 0;
+            while (pick < 3 && r >= w[pick]) r -= w[pick++];
+            k.modeTime = 0;
+            k.modeLimit = rng_.range(6, 14);
+            switch (pick) {
+            case 0:
+                k.kmode = KMode::Wrestle;
+                sib->kmode = KMode::Wrestle;
+                sib->modeTime = 0;
+                sib->modeLimit = k.modeLimit;
+                setState(*sib, CatState::Chase, 30);
+                break;
+            case 1: k.kmode = KMode::TailPounce; break;
+            case 2: k.kmode = KMode::Toy; k.toy = toy; break;
+            default: k.kmode = KMode::Bug; k.bugId = bug; break;
+            }
+            setState(k, CatState::Chase, 30);
+            return;
+        }
+    }
+
+    auto approach = [&](float tx, float speed) {
+        moveToward(k, tx, speed, dt);
+        const CatState want = speed > 40 ? CatState::Run : CatState::Walk;
+        if (k.state != CatState::Chase && k.state != want) setState(k, want, 30);
+    };
+
+    switch (k.kmode) {
+    case KMode::Follow:
+    case KMode::Nap: {
+        float tx;
+        if (momAsleep) tx = m.x + m.facing * (idx == 0 ? -15.f : 16.f); // curl up against mom
+        else if (k.kmode == KMode::Nap) tx = k.x;                        // too tired to keep up
+        else tx = m.x - m.facing * (24.f + 14.f * idx);                  // trail behind her
+        tx = clampX(tx);
+        const float d = tx - k.x;
+        const bool moving = k.state == CatState::Walk || k.state == CatState::Run || k.state == CatState::Chase;
+        if (std::fabs(d) > (moving ? 3.f : 14.f)) {
+            approach(tx, std::fabs(d) > 45 ? 70.f : 32.f);
+        } else if (k.kmode == KMode::Nap) {
+            k.facing = m.facing;
+            setState(k, CatState::Yawn, 0.8f, 0.2f);
+        } else if (moving) {
+            k.facing = m.x >= k.x ? 1 : -1;
+            setState(k, rng_.chance(0.6f) ? CatState::Sit : CatState::Idle, restDur(2, 5));
+        } else if (k.st >= k.dur) {
+            float r = rng_.uni();
+            setState(k, r < 0.55f ? CatState::Sit : r < 0.8f ? CatState::Idle : CatState::Groom, restDur(2, 5));
+            if (rng_.chance(0.08f * activity)) meow(k, 1);
+        }
+        break;
+    }
+    case KMode::Wrestle: {
+        if (!sib || sib->kmode != KMode::Wrestle || sib->state == CatState::Held || sib->state == CatState::Sleep) {
+            stopPlay();
+            break;
+        }
+        const float d = sib->x - k.x;
+        if (std::fabs(d) > 12) approach(sib->x - Sgn(d) * 8, 65);
+        else if (sib->y >= groundY_ - 0.5f && rng_.uni() < dt * 3) {
+            k.facing = d >= 0 ? 1 : -1;
+            setState(k, CatState::Crouch, rng_.range(0.2f, 0.5f));
+        }
+        break;
+    }
+    case KMode::TailPounce: {
+        if (m.state != CatState::Sit && m.state != CatState::Idle && m.state != CatState::Groom) { stopPlay(); break; }
+        const float tail = clampX(m.x - m.facing * 16);
+        const float d = tail - k.x;
+        if (std::fabs(d) > 12) approach(tail - Sgn(d) * 10, 32);
+        else if (rng_.uni() < dt * 2) {
+            k.facing = d >= 0 ? 1 : -1;
+            setState(k, CatState::Crouch, rng_.range(0.4f, 0.9f));
+        }
+        break;
+    }
+    case KMode::Toy: {
+        if (k.toy < 0 || k.toy >= int(toys_.size()) || toys_[k.toy].held) { stopPlay(); break; }
+        const Toy& t = toys_[k.toy];
+        const float d = t.x - k.x, reach = 8 + t.r;
+        if (std::fabs(d) > reach) approach(t.x - Sgn(d) * (reach - 2), std::fabs(d) > 40 ? 70.f : 32.f);
+        else if (t.y > groundY_ - t.r - 4 && std::fabs(t.vx) < 120) {
+            k.facing = d >= 0 ? 1 : -1;
+            if (rng_.chance(0.5f)) setState(k, CatState::Bat, 0.45f);
+            else setState(k, CatState::Crouch, rng_.range(0.3f, 0.6f));
+        }
+        break;
+    }
+    case KMode::Bug: {
+        const Bug* b = garden_.bug(k.bugId);
+        if (!b || b->mode == BugMode::Leaving || b->mode == BugMode::Perched || std::fabs(b->x - k.x) > 250) {
+            stopPlay();
+            break;
+        }
+        const float d = b->x - k.x;
+        if (std::fabs(d) > 10) approach(b->x - Sgn(d) * 6, std::fabs(d) > 40 ? 70.f : 32.f);
+        else if (groundY_ - b->y < 26 && rng_.uni() < dt * 3) {
+            k.facing = d >= 0 ? 1 : -1;
+            setState(k, CatState::Crouch, rng_.range(0.3f, 0.6f));
+        }
+        break;
+    }
+    }
+}
+
+Pose World::targetPose(const Cat& c) const {
     switch (c.state) {
     case CatState::Walk: return PoseWalk(c.phase);
     case CatState::Run: return PoseRun(c.phase);
     case CatState::Chase:
         if (c.curSpeed > 40) return PoseRun(c.phase);
         if (c.curSpeed > 0) return PoseWalk(c.phase);
-        return c.goal == Goal::Hunt ? PoseCrouch(time_, 0) : PoseStand();
+        return (c.goal == Goal::Hunt || (c.kitten && c.kmode != KMode::Follow)) ? PoseCrouch(time_, 0) : PoseStand();
     case CatState::Sit:
     case CatState::Happy: return PoseSit();
     case CatState::Groom: return PoseGroom(time_);
@@ -1044,8 +1386,7 @@ Pose World::targetPose() const {
     }
 }
 
-Eyes World::eyes() const {
-    const Cat& c = cat_;
+Eyes World::eyes(const Cat& c) const {
     switch (c.state) {
     case CatState::Sleep: return Eyes::Closed;
     case CatState::Yawn: return c.st > 0.2f ? Eyes::Closed : Eyes::Open;
@@ -1060,18 +1401,39 @@ Eyes World::eyes() const {
     case CatState::Pounce: return Eyes::Wide;
     default: break;
     }
-    if (c.goal == Goal::Hunt || c.goal == Goal::Bug) return Eyes::Wide;
+    if (c.goal == Goal::Hunt || c.goal == Goal::Bug || (c.kitten && c.kmode == KMode::Bug)) return Eyes::Wide;
     return c.blinkLeft > 0 ? Eyes::Closed : Eyes::Open;
 }
 
-void World::render(Sprite& cv, std::vector<IRect>& rects) {
-    const Cat& c = cat_;
+void World::renderCat(Cat& c, Sprite& cv, std::vector<IRect>& rects) {
+    CatLook look;
+    look.stripes = CatHasStripes(color);
+    if (c.kitten) {
+        look.scale = kKittenScale;
+        look.head = kKittenHead;
+        look.lightCoat = c.lightCoat;
+    }
+    if (c.sprite.w != kCatW) c.sprite.resize(kCatW, kCatH);
+    DrawCat(c.sprite, c.pose, eyes(c), c.lookX, c.lookY, time_, look, c.state != CatState::Held);
+    c.sprFlip = c.facing < 0;
+    c.sprDX = int(std::lround(c.x)) - (c.sprFlip ? (kCatW - 1 - kCatOX) : kCatOX);
+    c.sprDY = int(std::lround(c.y)) - kCatOY;
+    Blit(cv, c.sprite, c.sprDX, c.sprDY, c.sprFlip);
+    IRect b = c.sprite.bounds();
+    if (!b.empty()) {
+        if (c.sprFlip) b = IRect{ kCatW - b.x1, b.y0, kCatW - b.x0, b.y1 };
+        rects.push_back(IRect{ c.sprDX + b.x0, c.sprDY + b.y0, c.sprDX + b.x1, c.sprDY + b.y1 });
+    }
+}
 
+void World::render(Sprite& cv, std::vector<IRect>& rects) {
     auto shadow = [&](float x, float rx) {
         cv.ellipse(x, groundY_ - 0.6f, rx, 1.3f, 0, P_SHADOW);
         rects.push_back(IRect{ int(x - rx) - 1, int(groundY_) - 3, int(x + rx) + 2, int(groundY_) + 1 });
     };
-    shadow(c.x, 9 * std::clamp(1 - (groundY_ - c.y) / 50, 0.35f, 1.f));
+    auto lift = [&](const Cat& c) { return std::clamp(1 - (groundY_ - c.y) / 50, 0.35f, 1.f); };
+    shadow(cat_.x, 9 * lift(cat_));
+    for (const Cat& k : kittens_) shadow(k.x, 9 * kKittenScale * lift(k));
     for (const Toy& t : toys_) shadow(t.x, t.r * std::clamp(1 - (groundY_ - t.r - t.y) / 50, 0.35f, 1.f));
 
     for (const Toy& t : toys_) {
@@ -1083,17 +1445,12 @@ void World::render(Sprite& cv, std::vector<IRect>& rects) {
         rects.push_back(IRect{ dx, dy, dx + tmp_.w, dy + tmp_.h });
     }
 
-    DrawCat(catSprite_, c.pose, eyes(), c.lookX, c.lookY, time_, CatHasStripes(color), c.state != CatState::Held);
-    catFlip_ = c.facing < 0;
-    const int cx = int(std::lround(c.x));
-    catDX_ = cx - (catFlip_ ? (kCatW - 1 - kCatOX) : kCatOX);
-    catDY_ = int(std::lround(c.y)) - kCatOY;
-    Blit(cv, catSprite_, catDX_, catDY_, catFlip_);
-    IRect b = catSprite_.bounds();
-    if (!b.empty()) {
-        if (catFlip_) b = IRect{ kCatW - b.x1, b.y0, kCatW - b.x0, b.y1 };
-        rects.push_back(IRect{ catDX_ + b.x0, catDY_ + b.y0, catDX_ + b.x1, catDY_ + b.y1 });
-    }
+    // Kittens behind mom; a kitten being carried is drawn on top.
+    for (Cat& k : kittens_)
+        if (k.state != CatState::Held) renderCat(k, cv, rects);
+    renderCat(cat_, cv, rects);
+    for (Cat& k : kittens_)
+        if (k.state == CatState::Held) renderCat(k, cv, rects);
 
     for (const Particle& p : particles_) {
         int px = int(std::lround(p.x)), py = int(std::lround(p.y));
@@ -1122,13 +1479,21 @@ void World::render(Sprite& cv, std::vector<IRect>& rects) {
     }
 }
 
-bool World::hitCat(int x, int y) const {
-    int sx = x - catDX_, sy = y - catDY_;
-    if (sx < 0 || sy < 0 || sx >= kCatW || sy >= kCatH) return false;
-    if (catFlip_) sx = kCatW - 1 - sx;
-    return catSprite_.get(sx, sy) != P_NONE;
+int World::hitCat(int x, int y) const {
+    auto hit = [&](const Cat& c) {
+        int sx = x - c.sprDX, sy = y - c.sprDY;
+        if (c.sprite.w == 0 || sx < 0 || sy < 0 || sx >= kCatW || sy >= kCatH) return false;
+        if (c.sprFlip) sx = kCatW - 1 - sx;
+        return c.sprite.get(sx, sy) != P_NONE;
+    };
+    // Front to back: a carried kitten, then mom, then the rest.
+    for (size_t i = 0; i < kittens_.size(); ++i)
+        if (kittens_[i].state == CatState::Held && hit(kittens_[i])) return int(i) + 1;
+    if (hit(cat_)) return 0;
+    for (size_t i = 0; i < kittens_.size(); ++i)
+        if (hit(kittens_[i])) return int(i) + 1;
+    return -1;
 }
-
 int World::hitToy(int x, int y) const {
     for (int i = int(toys_.size()) - 1; i >= 0; --i) {
         const Toy& t = toys_[i];
@@ -1139,7 +1504,17 @@ int World::hitToy(int x, int y) const {
     return -1;
 }
 
-void World::onCatClicked() {
+void World::onCatClicked(int who) {
+    if (who > 0 && who <= int(kittens_.size())) {
+        Cat& k = kittens_[who - 1];
+        if (k.state == CatState::Pounce || k.state == CatState::Hop || k.state == CatState::Fall ||
+            k.state == CatState::Held) return;
+        k.kmode = KMode::Follow;
+        k.fxTimer = 0;
+        setState(k, CatState::Happy, 2.2f);
+        if (rng_.chance(0.5f)) meow(k, 1);
+        return;
+    }
     Cat& c = cat_;
     if (c.state == CatState::Sleep || c.state == CatState::Yawn) {
         c.happyAfterWake = true;
@@ -1157,22 +1532,29 @@ void World::onCatClicked() {
     setState(CatState::Happy, 2.6f);
     if (rng_.chance(0.4f)) meow(2); // contented trill when petted
 }
-
 void World::pokeToy(int i) {
     if (i < 0 || i >= int(toys_.size())) return;
     toys_[i].vy = -170;
     toys_[i].vx += rng_.range(-60, 60);
 }
 
-void World::beginDragCat() {
+void World::beginDragCat(int who) {
     if (drag_ != Drag::None) return;
+    if (who > 0 && who <= int(kittens_.size())) {
+        Cat& k = kittens_[who - 1];
+        k.kmode = KMode::Follow;
+        drag_ = Drag::Cat;
+        dragCat_ = who;
+        setState(k, CatState::Held, 0, 0.08f);
+        return;
+    }
     Cat& c = cat_;
     c.goal = Goal::None;
     c.toy = -1;
     drag_ = Drag::Cat;
+    dragCat_ = 0;
     setState(CatState::Held, 0, 0.08f);
 }
-
 void World::beginDragToy(int i) {
     if (drag_ != Drag::None || i < 0 || i >= int(toys_.size())) return;
     drag_ = Drag::Toy;
@@ -1182,10 +1564,12 @@ void World::beginDragToy(int i) {
 
 void World::endDrag() {
     if (drag_ == Drag::Cat) {
-        Cat& c = cat_;
-        c.vx = std::clamp(mouse_.vx, -400.f, 400.f) * 0.6f;
-        c.vy = std::clamp(mouse_.vy, -400.f, 400.f) * 0.6f;
-        setState(CatState::Fall, 10, 0.1f);
+        Cat& c = dragCat_ > 0 && dragCat_ <= int(kittens_.size()) ? kittens_[dragCat_ - 1] : cat_;
+        if (c.state == CatState::Held) {
+            c.vx = std::clamp(mouse_.vx, -400.f, 400.f) * 0.6f;
+            c.vy = std::clamp(mouse_.vy, -400.f, 400.f) * 0.6f;
+            setState(c, CatState::Fall, 10, 0.1f);
+        }
     } else if (drag_ == Drag::Toy && dragToy_ >= 0 && dragToy_ < int(toys_.size())) {
         Toy& t = toys_[dragToy_];
         t.held = false;
@@ -1204,6 +1588,8 @@ void World::addToy(ToyKind kind) {
     if (toys_.size() >= kMaxToys) {
         toys_.erase(toys_.begin());
         if (cat_.toy >= 0) --cat_.toy;
+        for (Cat& k : kittens_)
+            if (k.toy >= 0) --k.toy;
     }
     Toy t;
     t.kind = kind;
@@ -1225,6 +1611,10 @@ void World::clearToys() {
     toys_.clear();
     if (drag_ == Drag::Toy) drag_ = Drag::None;
     if (cat_.goal == Goal::Play) endGoal();
+    for (Cat& k : kittens_) {
+        k.toy = -1;
+        if (k.kmode == KMode::Toy) k.kmode = KMode::Follow;
+    }
 }
 
 void World::napNow() {
@@ -1244,6 +1634,8 @@ bool World::sleeping() const { return cat_.state == CatState::Sleep || cat_.stat
 
 bool World::busy() const {
     if (cat_.state != CatState::Sleep || drag_ != Drag::None || garden_.animating()) return true;
+    for (const Cat& k : kittens_)
+        if (k.state != CatState::Sleep) return true;
     for (const Toy& t : toys_)
         if (t.vx != 0 || t.vy != 0 || t.y < groundY_ - t.r - 0.01f) return true;
     return false;
@@ -1255,7 +1647,9 @@ void RenderCatIcon(CatColor color, uint32_t* out) {
     s.resize(kCatW, kCatH);
     Pose p = PoseSit();
     p.tailSway = 0;
-    DrawCat(s, p, Eyes::Open, 0, 0, 0, CatHasStripes(color), true);
+    CatLook look;
+    look.stripes = CatHasStripes(color);
+    DrawCat(s, p, Eyes::Open, 0, 0, 0, look, true);
     IRect b = s.bounds();
     std::memset(out, 0, 32 * 32 * sizeof(uint32_t));
     if (b.empty()) return;
@@ -1283,14 +1677,34 @@ void RenderPoseSheet(CatColor color, Sprite& out) {
     };
     const int n = int(sizeof(entries) / sizeof(entries[0]));
     const int cols = 10;
-    out.resize(kCatW * cols, kCatH * ((n + cols - 1) / cols) + 20);
+    const int momRows = (n + cols - 1) / cols;
+    out.resize(kCatW * cols, kCatH * momRows + 2 * (kCatH - 16) + 20);
     Sprite s;
     s.resize(kCatW, kCatH);
+    CatLook look;
+    look.stripes = CatHasStripes(color);
     for (int i = 0; i < n; ++i) {
         Pose p = entries[i].p;
         if (i == 19 || i == 20) p.mouth = 1; // yawn-stretch, meowing
-        DrawCat(s, p, entries[i].e, 0, 0, 0, CatHasStripes(color), entries[i].clamp);
+        DrawCat(s, p, entries[i].e, 0, 0, 0, look, entries[i].clamp);
         Blit(out, s, (i % cols) * kCatW, (i / cols) * kCatH, false);
+    }
+    // Kittens in both coats (they're short, so their rows are packed tighter).
+    const Entry kitten[] = {
+        { PoseStand(), Eyes::Open, true }, { PoseWalk(1.6f), Eyes::Open, true }, { PoseRun(1.6f), Eyes::Open, true },
+        { PoseSit(), Eyes::Open, true }, { PoseSit(), Eyes::Happy, true }, { PoseSleep(0), Eyes::Closed, true },
+        { PoseCrouch(0, 0), Eyes::Wide, true }, { PoseAir(-120), Eyes::Wide, true }, { PoseBat(0), Eyes::Open, true },
+        { PoseHeld(0), Eyes::Closed, false },
+    };
+    for (int coat = 0; coat < 2; ++coat) {
+        CatLook kl = look;
+        kl.scale = kKittenScale;
+        kl.head = kKittenHead;
+        kl.lightCoat = coat == 1;
+        for (int i = 0; i < 10; ++i) {
+            DrawCat(s, kitten[i].p, kitten[i].e, 0, 0, 0, kl, kitten[i].clamp);
+            Blit(out, s, i * kCatW, momRows * kCatH + coat * (kCatH - 16) - 16, false);
+        }
     }
     Toy t;
     t.r = 4;

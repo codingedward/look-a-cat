@@ -11,7 +11,7 @@ drawn in code from simple shapes, so every pose can be animated smoothly.
 Requires Visual Studio 2022 with the C++ desktop workload.
 
 ```powershell
-.\build.ps1            # -> bin\LookACat.exe  (add -Debug for a debug build)
+.\build.ps1            # -> bin\LookACat.exe  (add -Debug for a debug build, -Perf to log frame costs to %TEMP%\lookacat-perf.txt)
 .\bin\LookACat.exe
 ```
 
@@ -27,7 +27,7 @@ Or with CMake: `cmake -B build && cmake --build build --config Release`.
 | Click the cat | Purrs with hearts. Wakes it if it's asleep |
 | Drag the cat | Picks it up by the scruff. Let go and it drops (or gets thrown) |
 | Click / drag a toy | Bounces it / throws it with the cursor's velocity |
-| Right-click the cat or the tray icon | Menu: toss toys, put toys away, nap/wake, activity, garden, color, size, start with Windows, exit |
+| Right-click the cat or the tray icon | Menu: toss toys, put toys away, nap/wake, activity, kittens, garden, color, size, start with Windows, exit |
 
 **Garden** has three checkboxes: *Grass* (grass, ferns, bushes), *Flowers* (daisies, tulips, poppies,
 lavender, sunflowers, mushrooms) and *Tree* (an apple tree near one end of the taskbar). Toggling one
@@ -47,6 +47,11 @@ and curls up to sleep until it's rested. Boredom builds up while idle and makes 
 with any toys lying around. Every few minutes it also says something: its mouth opens and a little
 "meow", "mew" or "mrrr" speech bubble floats up (no sound). It sometimes trills when petted and mews when dropped.
 
+**Kittens** (None / One / Two, default two) are smaller copies with bigger heads: one in mom's coat,
+one a shade lighter. They trail behind mom and scamper to catch up, wrestle each other, pounce on
+mom's tail while she sits, join in with toys and butterflies, and curl up against her when she naps.
+You can pet and carry them just like mom. How often they play follows the Activity setting.
+
 Color, size, activity, and garden settings are saved under `HKCU\Software\LookACat`. "Start with Windows" adds a value to
 `HKCU\...\CurrentVersion\Run`.
 
@@ -62,7 +67,8 @@ Color, size, activity, and garden settings are saved under `HKCU\Software\LookAC
 - **Adaptive tick**: ~33 fps while active, ~11 fps while sleeping, 1 Hz while a fullscreen app or
   presentation is running (the cat hides then).
 - **Mouse reactions** come from polling `GetCursorPos` once per frame. No global hooks.
-- Measured on a 4K display: ~0.1% of one CPU core, ~4.5 MB private memory.
+- Measured on a 4K display with two kittens and the full garden: about 0.5–2% of one CPU core while
+  things are moving (less when everyone's napping), ~8 MB private memory.
 - Per-monitor DPI aware. Re-lays itself out on display, DPI, or taskbar changes and on Explorer restarts.
 
 ## Code layout
@@ -70,7 +76,7 @@ Color, size, activity, and garden settings are saved under `HKCU\Software\LookAC
 | File | Contents |
 | --- | --- |
 | `src/main.cpp` | Win32 host: window, taskbar placement, dirty-rect presentation, input, tray menu, settings |
-| `src/pet.h/.cpp` | Simulation: cat state machine & needs, parametric poses (blended between states), toys physics, particles |
+| `src/pet.h/.cpp` | Simulation: cat and kitten state machines & needs, parametric poses (blended between states, scaled for kittens), toys physics, particles |
 | `src/garden.h/.cpp` | Scenery: seeded plant layout and art, spring-based swaying, wind gusts, falling leaves, incremental clipped redraw |
 | `src/render.h/.cpp` | Palette sprite rasterizer (circles, rotated ellipses, capsules, triangles, outlines) and color schemes |
 | `tools/posesheet.cpp` | Dev aid: renders every pose plus a garden preview to a BMP (`tools\build-sheet.ps1`) |
