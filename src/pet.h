@@ -65,7 +65,7 @@ struct Cat {
     KMode kmode = KMode::Follow;
     float playCd = 10, modeTime = 0, modeLimit = 10;
     // Personality so siblings don't move in lockstep.
-    float speedMul = 1, gait = 1, wobble = 0, lagDist = 14, dashDist = 45;
+    float speedMul = 1, gait = 1, wobble = 0, lagDist = 14, dashDist = 45, leash = 100;
     float rollAngle = 0, rollTurns = 1;
     int rollDir = 1;
     // Exploring: a run of waypoints, either leading or tagging along behind the sibling (lead >= 0).

@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
     std::printf("activity %.2f\n", w.activity);
     int sniffs = 0, naps = 0, tree_naps = 0, bugChases = 0, perches = 0, zaps = 0, maxBugs = 0, meows = 0;
     int kModes[7] = {}, exploreLeads = 0, exploreTagAlongs = 0, cuddles = 0, kittenMaxStuck = 0, rolls = 0;
-    double speedGap = 0, farthestWander = 0; int trotFrames = 0;
+    double speedGap = 0, farthestWander = 0; int trotFrames = 0, kittenAwakeFrames = 0, kittenFarFrames = 0, familyAwakeFrames = 0, huddledFrames = 0;
     {
         // Pace when left completely alone: no cursor, toys or clicks.
         World q;
@@ -145,12 +145,25 @@ int main(int argc, char** argv) {
                     ++trotFrames;
                 }
             }
+            {
+                const Cat& a = q.kittens()[0];
+                const Cat& b = q.kittens()[1];
+                auto awake = [](const Cat& c) { return c.state != CatState::Sleep && c.state != CatState::Yawn; };
+                if (awake(a) && awake(b) && !q.sleeping()) {
+                    ++familyAwakeFrames;
+                    if (std::fabs(a.x - q.cat().x) < 40 && std::fabs(b.x - q.cat().x) < 40) ++huddledFrames;
+                }
+            }
             for (int k = 0; k < 2; ++k) {
                 const Cat& kit = q.kittens()[k];
                 if (kit.kmode != lastMode[k]) {
                     kModes[int(kit.kmode)]++;
                     if (kit.kmode == KMode::Explore) ++(kit.lead >= 0 ? exploreTagAlongs : exploreLeads);
                     lastMode[k] = kit.kmode;
+                }
+                if (kit.state != CatState::Sleep && kit.state != CatState::Yawn) {
+                    ++kittenAwakeFrames;
+                    if (std::fabs(kit.x - q.cat().x) > 80) ++kittenFarFrames;
                 }
                 if (kit.kmode == KMode::Explore) farthestWander = std::max(farthestWander, double(std::fabs(kit.x - q.cat().x)));
                 if (kit.state != lastKState[k]) {
@@ -191,8 +204,9 @@ int main(int argc, char** argv) {
         std::printf("kittens: %d wrestles, %d tail pounces, %d toy plays, %d bug chases, %d naps curled up with mom; "
                     "longest awake state %.0fs\n", kModes[int(KMode::Wrestle)], kModes[int(KMode::TailPounce)],
                     kModes[int(KMode::Toy)], kModes[int(KMode::Bug)], cuddles, kittenMaxStuck * dt);
-        std::printf("kittens: %d wanders alone, %d as a pair, up to %.0f px from mom\n", exploreLeads - exploreTagAlongs,
-                    exploreTagAlongs, farthestWander);
+        std::printf("kittens: %d wanders alone, %d as a pair, up to %.0f px from mom; awake kittens are >80 px from mom %.0f%% of the time\n",
+                    exploreLeads - exploreTagAlongs, exploreTagAlongs, farthestWander, kittenAwakeFrames ? 100.0 * kittenFarFrames / kittenAwakeFrames : 0.0);
+        std::printf("kittens: all three huddled within 40 px %.0f%% of their awake time\n", familyAwakeFrames ? 100.0 * huddledFrames / familyAwakeFrames : 0.0);
         std::printf("kittens: %d rolls; while both trot after mom their speeds differ by %.0f%% on average\n", rolls,
                     trotFrames ? 100 * speedGap / trotFrames : 0.0);
     }
@@ -200,7 +214,9 @@ int main(int argc, char** argv) {
                 gardenFrames > 0 && gardenMismatches == 0 && sniffs > 0 && tree_naps > 0 && bugChases > 0 && perches > 0 &&
                 meows > 0 && kModes[int(KMode::Wrestle)] > 0 && kModes[int(KMode::TailPounce)] > 0 &&
                 kModes[int(KMode::Toy)] > 0 && cuddles > 0 && kittenMaxStuck * dt < 120 && rolls > 0 && trotFrames > 0 && speedGap / trotFrames > 0.05 &&
-                exploreLeads - exploreTagAlongs > 0 && exploreTagAlongs > 0 && farthestWander > 100;
+                exploreLeads - exploreTagAlongs > 0 && exploreTagAlongs > 0 && farthestWander > 100 &&
+                // Kittens should roam rather than stay glued to mom.
+                familyAwakeFrames > 0 && huddledFrames < 0.25 * familyAwakeFrames && kittenFarFrames > 0.2 * kittenAwakeFrames;
     {
         // Turning garden parts off must only remove plants, never move the remaining ones.
         Garden all, grass, noFlowers;

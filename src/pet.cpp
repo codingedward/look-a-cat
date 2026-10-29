@@ -1096,6 +1096,7 @@ void World::setKittens(int count) {
         k.phase = rng_.range(0, 6.28f);
         k.lagDist = rng_.range(10, 20);
         k.dashDist = rng_.range(35, 60);
+        k.leash = rng_.range(70, 150);
         kittens_.push_back(k);
         setState(kittens_.back(), CatState::Sit, 2);
     }
@@ -1320,7 +1321,7 @@ void World::kittenThink(Cat& k, int idx, float dt) {
     if (k.kmode != KMode::Follow && k.kmode != KMode::Nap && k.modeTime > k.modeLimit) stopPlay();
 
     // Now and then, pick something to play at.
-    if (k.kmode == KMode::Follow && k.playCd <= 0 && k.energy > 40 && rng_.uni() < dt * 0.3f * activity) {
+    if (k.kmode == KMode::Follow && k.playCd <= 0 && k.energy > 30 && rng_.uni() < dt * 0.45f * activity) {
         const bool canWrestle = sib && sib->kmode == KMode::Follow && std::fabs(sib->x - k.x) < 150 &&
                                 sib->state != CatState::Sleep && sib->state != CatState::Held && sib->energy > 35;
         const bool canTail = (m.state == CatState::Sit || m.state == CatState::Idle || m.state == CatState::Groom) &&
@@ -1332,7 +1333,7 @@ void World::kittenThink(Cat& k, int idx, float dt) {
         const bool canPair = sib && sib->kmode == KMode::Follow && sib->state != CatState::Sleep &&
                              sib->state != CatState::Held && sib->energy > 35;
         const float w[] = { canWrestle ? 1.0f : 0.f, canTail ? 0.7f : 0.f, toy >= 0 ? 0.8f : 0.f, bug >= 0 ? 0.8f : 0.f,
-                            0.6f /* wander off alone */, canPair ? 0.5f : 0.f /* wander off together */ };
+                            1.8f /* wander off alone */, canPair ? 1.6f : 0.f /* wander off together */ };
         const int count = int(sizeof(w) / sizeof(w[0]));
         float total = 0;
         for (float v : w) total += v;
@@ -1358,9 +1359,9 @@ void World::kittenThink(Cat& k, int idx, float dt) {
             default:
                 k.kmode = KMode::Explore;
                 k.lead = -1;
-                k.waypoints = 3 + int(rng_.next() % 4);
+                k.waypoints = 4 + int(rng_.next() % 5);
                 k.exploreDone = false;
-                k.modeLimit = rng_.range(30, 70);
+                k.modeLimit = rng_.range(45, 110);
                 pickWaypoint(k);
                 if (pick == 5) {
                     sib->kmode = KMode::Explore;
@@ -1399,7 +1400,12 @@ void World::kittenThink(Cat& k, int idx, float dt) {
         tx = clampX(tx);
         const float d = tx - k.x;
         const bool moving = k.state == CatState::Walk || k.state == CatState::Run || k.state == CatState::Chase;
-        if (std::fabs(d) > (moving ? 3.f : k.lagDist)) {
+        bool wantMove = std::fabs(d) > (moving ? 3.f : k.lagDist);
+        // Loose leash: while mom stays put, a kitten happily hangs about anywhere within its comfort range.
+        const bool momStill = m.curSpeed == 0 && m.y >= groundY_ - 0.5f;
+        if (k.kmode == KMode::Follow && !momAsleep && momStill && std::fabs(m.x - k.x) < k.leash * (moving ? 0.5f : 1.f))
+            wantMove = false;
+        if (wantMove) {
             approach(tx, std::fabs(d) > k.dashDist ? 70.f : 32.f);
         } else if (k.kmode == KMode::Nap) {
             k.facing = m.facing;
@@ -1489,7 +1495,11 @@ void World::kittenThink(Cat& k, int idx, float dt) {
             break;
         }
         if (!moving && k.st < k.dur) break; // pausing at a stop
-        if (k.exploreDone) { stopPlay(); break; } // time to head back to mom
+        if (k.exploreDone) { // time to head back to mom
+            stopPlay();
+            k.playCd = rng_.range(4, 12); // but not for long: kittens like to roam
+            break;
+        }
         const float d = k.exploreX - k.x;
         if (std::fabs(d) > 1.5f) {
             approach(k.exploreX, std::fabs(d) > 150 ? 55.f : 30.f); // amble, trotting on longer legs of the trip
@@ -1506,8 +1516,15 @@ void World::kittenThink(Cat& k, int idx, float dt) {
             setState(k, r < 0.35f ? CatState::Sit : r < 0.7f ? CatState::Idle : CatState::Groom, restDur(1.5f, 4));
             if (rng_.chance(0.1f)) meow(k, 1);
         }
-        if (--k.waypoints <= 0) k.exploreDone = true;
-        else pickWaypoint(k);
+        if (--k.waypoints <= 0) {
+            k.exploreDone = true;
+            // At the last stop it often settles in for a while before heading home.
+            const float r = rng_.uni();
+            if (r < 0.25f && k.energy < 80) setState(k, CatState::Yawn, 0.8f, 0.2f); // a catnap away from mom
+            else if (r < 0.75f) setState(k, rng_.chance(0.6f) ? CatState::Sit : CatState::Groom, restDur(6, 15));
+        } else {
+            pickWaypoint(k);
+        }
         break;
     }
     }
