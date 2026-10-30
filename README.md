@@ -38,9 +38,15 @@ flowers. The cat stalks and leaps at them (they always get away, and bees occasi
 butterflies sometimes land on a sitting or sleeping cat's head. *Replant* picks a new random layout. The garden is drawn in its own fully
 click-through window, so it never blocks clicks to whatever is behind it.
 
-**Activity** sets how often the cat changes what it's doing. Measured with the cat left alone:
-Lazy ≈ 2 changes/min (and naps more), Calm ≈ 7/min (the default), Normal ≈ 16/min, Playful ≈ 22/min.
-It scales rest durations, how often the cat picks energetic actions, and how often it hunts the cursor.
+The cat's day runs in long **moods** rather than moment-to-moment whims. It **lounges** (sits, grooms, loafs,
+dozes; about 2–5 min), goes for a **stroll** along the taskbar sniffing flowers (1–3 min), **plays** with toys, bugs
+and the cursor until it tires (about 1–2 min), and **naps** for a long while (about 3–8 min). Once its energy runs low
+it always heads for a nap; after waking it usually lounges for a bit first. Clicking a sleeping cat wakes it into a lounge,
+and tossing a toy starts a play session.
+
+**Activity** scales all of this. Measured with the cat left alone over three hours:
+Calm (the default) ≈ 4 state changes/min, asleep about a third of the time; Lazy is slower still, and Normal and Playful
+shorten the moods and pick play more often. It also sets how often the cat hunts the cursor or chases bugs.
 
 The cat has **energy** and **boredom**. Activity drains energy; when it runs low the cat yawns
 and curls up to sleep until it's rested. Boredom builds up while idle and makes it go play
@@ -53,7 +59,9 @@ mom's tail while she sits, join in with toys and butterflies, and curl up agains
 They love to roam: often one wanders off on its own (or both go together, one leading), ambling from spot
 to spot, sniffing flowers, lingering or catnapping at the last stop, before trotting back. While mom sits
 still they keep a loose leash and hang about nearby rather than huddling right next to her.
-You can pet and carry them just like mom. How often they play follows the Activity setting.
+Their sessions are long too: a wrestle or toy game lasts about half a minute to a minute and a half, with
+breathers between pounces, then a cooldown; wanders last a few minutes; and a rested kitten will sometimes
+slip away to explore while mom naps. You can pet and carry them just like mom. How often they play follows the Activity setting.
 
 Color, size, activity, and garden settings are saved under `HKCU\Software\LookACat`. "Start with Windows" adds a value to
 `HKCU\...\CurrentVersion\Run`.

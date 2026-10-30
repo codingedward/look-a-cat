@@ -443,6 +443,7 @@ void World::reset(int width, float taskbarH, uint32_t seed) {
     cat_.y = groundY_;
     cat_.pose = cat_.from = PoseStand();
     setState(CatState::Sit, 3);
+    startPhase(Phase::Lounge);
     setKittens(kittens);
 }
 
@@ -715,83 +716,142 @@ void World::endGoal() {
     else setState(CatState::Sit, restDur(2, 5));
 }
 
-void World::chooseNext() {
+// ---------------------------------------------------------------- mom's phases
+// Mom spends minutes at a time in one mood (lounging, strolling, playing, napping) and only picks
+// moment-to-moment states that fit it, so the scene changes at a relaxed pace.
+
+float World::longDur(float lo, float hi) { return rng_.range(lo, hi) / std::pow(std::max(activity, 0.1f), 0.7f); }
+
+void World::startPhase(Phase p) {
     Cat& c = cat_;
-    if (c.energy < 22 + 40 * std::max(0.f, 1 - activity)) {
-        // Prefer a nap in the shade of the tree when it's not too far away.
-        if (garden_.hasTree() && std::fabs(garden_.treeX() - c.x) < w_ * 0.6f && rng_.chance(0.7f)) {
-            c.targetX = clampX(garden_.treeX() + rng_.range(6, 14) * (rng_.chance(0.5f) ? 1 : -1));
-            if (std::fabs(c.targetX - c.x) > 4) {
-                setState(CatState::Walk, 60);
-                c.afterWalk = AfterWalk::Nap;
-                return;
-            }
-        }
-        setState(CatState::Yawn, 1.0f);
-        return;
-    }
-    if (!toys_.empty() && c.boredom > 35 && rng_.chance(0.65f)) { startPlay(); if (c.goal == Goal::Play) return; }
-
-    float flowerX = 0;
-    const bool flower = garden_.nearestFlower(c.x, 250, flowerX);
-
-    // Lower activity favors resting states over energetic ones.
-    const float a = activity;
-    const float weights[] = {
-        0.35f * a,                                  // walk
-        0.20f / a,                                  // sit
-        0.13f,                                      // idle
-        0.10f,                                      // groom
-        c.energy > 45 ? 0.10f * a * a : 0.f,        // run
-        0.06f * a,                                  // hop
-        flower ? 0.10f : 0.f,                       // sniff a flower
-        0.06f,                                      // stretch
-    };
-    const int count = int(sizeof(weights) / sizeof(weights[0]));
-    float total = 0;
-    for (float w : weights) total += w;
-    float r = rng_.uni() * total;
-    int pick = 0;
-    while (pick < count - 1 && r >= weights[pick]) r -= weights[pick++];
-
-    switch (pick) {
-    case 0: {
-        float d = rng_.range(40, 200) * (rng_.chance(0.5f) ? -1 : 1);
-        c.targetX = clampX(c.x + d);
-        if (std::fabs(c.targetX - c.x) < 10) c.targetX = clampX(c.x - d);
-        setState(CatState::Walk, 30);
-        c.afterWalk = AfterWalk::None;
+    c.mood = p;
+    c.phaseTime = 0;
+    const float a = std::max(activity, 0.1f);
+    switch (p) {
+    case Phase::Lounge: c.phaseLen = longDur(120, 300); break;
+    case Phase::Stroll:
+        c.phaseLen = rng_.range(60, 180) / std::pow(a, 0.3f);
+        c.strollDir = c.x < w_ / 2.f ? 1 : -1; // head out across the screen
         break;
-    }
-    case 1: setState(CatState::Sit, restDur(3, 8)); break;
-    case 2: setState(CatState::Idle, restDur(1.5f, 4)); break;
-    case 3: setState(CatState::Groom, restDur(2.5f, 4)); break;
-    case 4:
-        c.targetX = clampX(c.x < w_ / 2.f ? rng_.range(w_ * 0.6f, w_ - 20.f) : rng_.range(20.f, w_ * 0.4f));
-        setState(CatState::Run, 30);
+    case Phase::Play:
+        c.phaseLen = rng_.range(45, 120) * std::pow(a, 0.3f);
+        c.boredom = std::max(c.boredom, 50.f);
         break;
-    case 5:
-        c.vx = c.facing * 30.f; c.vy = -120;
-        setState(CatState::Hop, 10, 0.08f);
-        break;
-    case 6: {
-        // Stand so the lowered head ends up over the flower.
-        float side = flowerX >= c.x ? 1.f : -1.f;
-        c.sniffX = flowerX;
-        c.targetX = clampX(flowerX - side * 11);
-        setState(CatState::Walk, 30);
-        c.afterWalk = AfterWalk::Sniff;
-        break;
-    }
-    default: setState(CatState::Stretch, 1.6f, 0.3f); break;
+    case Phase::Nap: c.phaseLen = longDur(180, 480); break;
     }
 }
 
+Phase World::nextPhase() {
+    const Cat& c = cat_;
+    if (c.energy < 35) return Phase::Nap;
+    if (c.mood == Phase::Nap) { // ease into the day, sometimes with a burst of energy
+        const float r = rng_.uni();
+        return r < 0.55f ? Phase::Lounge : r < 0.8f ? Phase::Stroll : Phase::Play;
+    }
+    const float a = activity;
+    float w[3] = { 1.0f / a, 1.0f, (c.energy > 55 ? 1.3f : 0.3f) * std::sqrt(a) }; // lounge, stroll, play
+    if (c.mood == Phase::Lounge) w[0] *= 0.4f;
+    if (c.mood == Phase::Stroll) w[1] *= 0.4f;
+    if (c.mood == Phase::Play) w[2] *= 0.3f;
+    float r = rng_.uni() * (w[0] + w[1] + w[2]);
+    if ((r -= w[0]) < 0) return Phase::Lounge;
+    if ((r -= w[1]) < 0) return Phase::Stroll;
+    return Phase::Play;
+}
+
+void World::walkToSniff(float flowerX) {
+    Cat& c = cat_;
+    // Stand so the lowered head ends up over the flower.
+    const float side = flowerX >= c.x ? 1.f : -1.f;
+    c.sniffX = flowerX;
+    c.targetX = clampX(flowerX - side * 11);
+    setState(CatState::Walk, 30);
+    c.afterWalk = AfterWalk::Sniff;
+}
+
+void World::beginNap() {
+    Cat& c = cat_;
+    // Prefer a nap in the shade of the tree when it's not too far away.
+    if (garden_.hasTree() && std::fabs(garden_.treeX() - c.x) < w_ * 0.6f && rng_.chance(0.7f)) {
+        c.targetX = clampX(garden_.treeX() + rng_.range(6, 14) * (rng_.chance(0.5f) ? 1 : -1));
+        if (std::fabs(c.targetX - c.x) > 4) {
+            setState(CatState::Walk, 60);
+            c.afterWalk = AfterWalk::Nap;
+            return;
+        }
+    }
+    setState(CatState::Yawn, 1.0f);
+}
+
+void World::chooseNext() {
+    Cat& c = cat_;
+    // Phases only change at natural breaks like this one; exhaustion cuts any phase short.
+    if (c.energy < 22 && c.mood != Phase::Nap) startPhase(Phase::Nap);
+    else if (c.phaseTime > c.phaseLen) startPhase(nextPhase());
+
+    float flowerX = 0;
+    switch (c.mood) {
+    case Phase::Nap:
+        beginNap();
+        return;
+
+    case Phase::Lounge: {
+        const float r = rng_.uni();
+        if (r < 0.50f) setState(CatState::Sit, longDur(20, 60));
+        else if (r < 0.68f) setState(CatState::Groom, longDur(6, 14));
+        else if (r < 0.83f) setState(CatState::Idle, longDur(5, 12));
+        else if (r < 0.91f && garden_.nearestFlower(c.x, 120, flowerX)) walkToSniff(flowerX);
+        else if (r < 0.97f) {
+            c.targetX = clampX(c.x + rng_.range(20, 70) * (rng_.chance(0.5f) ? 1 : -1)); // shift to a new spot
+            setState(CatState::Walk, 30);
+        } else setState(CatState::Stretch, 1.6f, 0.3f);
+        return;
+    }
+
+    case Phase::Stroll: {
+        const float r = rng_.uni();
+        if (r < 0.25f && garden_.nearestFlower(c.x + c.strollDir * 60, 200, flowerX)) walkToSniff(flowerX);
+        else if (r < 0.40f) setState(CatState::Sit, longDur(5, 12));
+        else if (r < 0.50f) setState(CatState::Idle, longDur(3, 6));
+        else {
+            if ((c.strollDir > 0 && c.x > w_ * 0.85f) || (c.strollDir < 0 && c.x < w_ * 0.15f)) c.strollDir = -c.strollDir;
+            c.targetX = clampX(c.x + c.strollDir * rng_.range(120, 400));
+            setState(CatState::Walk, 60);
+        }
+        return;
+    }
+
+    case Phase::Play: {
+        if (!toys_.empty() && c.boredom > 25 && rng_.chance(0.5f)) {
+            startPlay();
+            if (c.goal == Goal::Play) return;
+        }
+        const float r = rng_.uni();
+        if (r < 0.40f && c.energy > 30) {
+            c.targetX = clampX(c.x < w_ / 2.f ? rng_.range(w_ * 0.55f, w_ - 20.f) : rng_.range(20.f, w_ * 0.45f));
+            setState(CatState::Run, 30); // zoomies
+        } else if (r < 0.58f) {
+            c.vx = c.facing * 30.f;
+            c.vy = -120;
+            setState(CatState::Hop, 10, 0.08f);
+        } else if (r < 0.75f) {
+            c.targetX = clampX(c.x + rng_.range(40, 150) * (rng_.chance(0.5f) ? 1 : -1));
+            setState(CatState::Walk, 30);
+        } else if (r < 0.88f) setState(CatState::Sit, rng_.range(2, 5)); // catch her breath
+        else if (r < 0.95f) setState(CatState::Groom, rng_.range(2, 4));
+        else setState(CatState::Stretch, 1.6f, 0.3f);
+        return;
+    }
+    }
+}
 float World::restDur(float lo, float hi) { return rng_.range(lo, hi) / std::pow(std::max(activity, 0.1f), 1.5f); }
 
 void World::updateCat(float dt) {
     Cat& c = cat_;
     c.st += dt;
+    c.phaseTime += dt;
+    // How readily she gets drawn into chasing the cursor or a bug depends on her mood.
+    const float lively = c.mood == Phase::Play ? 2.f : c.mood == Phase::Stroll ? 1.f : c.mood == Phase::Lounge ? 0.3f : 0.f;
     c.curSpeed = 0;
     c.startleCd -= dt;
     c.huntCd -= dt;
@@ -881,11 +941,11 @@ void World::updateCat(float dt) {
         startle();
     } else if (calm && c.huntCd <= 0 && mouseClose && mouse_.y > groundY_ - 40 && std::fabs(dx) > 12 &&
                std::fabs(dx) < 180 && mouse_.speed > 25 && mouse_.speed < 900 && c.energy > 30 &&
-               rng_.uni() < dt * 0.9f * activity) {
+               rng_.uni() < dt * 0.9f * activity * lively) {
         c.goal = Goal::Hunt;
         c.huntCount = 0;
         setState(CatState::Chase, 30);
-    } else if (calm && c.huntCd <= 0 && c.energy > 30 && rng_.uni() < dt * 0.15f * activity * activity) {
+    } else if (calm && c.huntCd <= 0 && c.energy > 30 && rng_.uni() < dt * 0.15f * activity * activity * lively) {
         int id = garden_.nearestBug(c.x, 170, 45);
         if (id >= 0) {
             c.goal = Goal::Bug;
@@ -937,9 +997,7 @@ void World::updateCat(float dt) {
                 setState(CatState::Sniff, restDur(2, 4), 0.3f);
                 break;
             }
-            if (rng_.chance(0.5f)) setState(CatState::Sit, restDur(3, 7));
-            else if (activity < 1 || rng_.chance(0.6f)) setState(CatState::Idle, restDur(1.5f, 3));
-            else chooseNext();
+            chooseNext();
         }
         break;
     case CatState::Run:
@@ -1062,7 +1120,7 @@ void World::updateCat(float dt) {
         break;
     case CatState::Yawn:
         if (c.st >= c.dur) {
-            c.sleepMin = std::max(c.sleepMin, restDur(15, 30));
+            c.sleepMin = std::max(c.sleepMin, c.mood == Phase::Nap ? c.phaseLen - c.phaseTime : restDur(15, 30));
             setState(CatState::Sleep, 0, 0.7f);
         }
         break;
@@ -1071,7 +1129,11 @@ void World::updateCat(float dt) {
             c.fxTimer = 1.7f;
             spawn(PKind::Z, headX() + c.facing * 3, headY() - 7);
         }
-        if (c.energy >= 99 && c.st > c.sleepMin) { c.sleepMin = 0; setState(CatState::Wake, 1.6f, 0.4f); }
+        if (c.st > c.sleepMin && c.energy > 60) {
+            c.sleepMin = 0;
+            startPhase(nextPhase());
+            setState(CatState::Wake, 1.6f, 0.4f);
+        }
         break;
     case CatState::Wake:
     case CatState::Stretch:
@@ -1155,7 +1217,10 @@ void World::kittenRoll(Cat& k, int dir, float vx, int turns) {
 }
 
 void World::kittenDecide(Cat& k) {
-    if (k.kmode != KMode::Follow && k.kmode != KMode::Nap) setState(k, CatState::Chase, 30);
+    // Play has breathers: after a pounce, a kitten sometimes sits for a moment before the next one.
+    if (k.kmode != KMode::Follow && k.kmode != KMode::Nap && k.kmode != KMode::Explore && rng_.chance(0.35f))
+        setState(k, rng_.chance(0.6f) ? CatState::Sit : CatState::Idle, rng_.range(1.5f, 4));
+    else if (k.kmode != KMode::Follow && k.kmode != KMode::Nap) setState(k, CatState::Chase, 30);
     else setState(k, CatState::Sit, restDur(1.5f, 3));
 }
 
@@ -1312,7 +1377,10 @@ void World::updateKitten(Cat& k, int idx, float dt) {
         if (k.st >= k.dur) setState(k, CatState::Sit, restDur(1.5f, 3));
         break;
     case CatState::Yawn:
-        if (k.st >= k.dur) setState(k, CatState::Sleep, 0, 0.6f);
+        if (k.st >= k.dur) {
+            k.sleepMin = longDur(60, 180); // kittens nap properly
+            setState(k, CatState::Sleep, 0, 0.6f);
+        }
         break;
     case CatState::Sleep: {
         if ((k.fxTimer -= dt) <= 0) {
@@ -1320,7 +1388,7 @@ void World::updateKitten(Cat& k, int idx, float dt) {
             spawn(PKind::Z, headX(k) + k.facing * 2, headY(k) - 5, k.facing);
         }
         const bool momAwake = m.state != CatState::Sleep && m.state != CatState::Yawn;
-        if (momAwake && k.energy > 60 && k.st > 6) {
+        if (momAwake && k.energy > 60 && k.st > k.sleepMin) {
             k.kmode = KMode::Follow;
             setState(k, CatState::Wake, 1.2f, 0.4f);
         }
@@ -1338,13 +1406,42 @@ void World::updateKitten(Cat& k, int idx, float dt) {
     blendPose(k, dt);
 }
 
+void World::startExplore(Cat& k, int idx, bool withSibling) {
+    k.kmode = KMode::Explore;
+    k.lead = -1;
+    k.modeTime = 0;
+    k.waypoints = 5 + int(rng_.next() % 5);
+    k.exploreDone = false;
+    k.modeLimit = longDur(120, 300);
+    pickWaypoint(k);
+    Cat* sib = kittens_.size() == 2 ? &kittens_[1 - idx] : nullptr;
+    if (withSibling && sib) {
+        sib->kmode = KMode::Explore;
+        sib->lead = idx;
+        sib->modeTime = 0;
+        sib->modeLimit = k.modeLimit + 15;
+    }
+}
+
 void World::kittenThink(Cat& k, int idx, float dt) {
     const Cat& m = cat_;
     Cat* sib = kittens_.size() == 2 ? &kittens_[1 - idx] : nullptr;
     const bool momAsleep = m.state == CatState::Sleep || m.state == CatState::Yawn;
-    auto stopPlay = [&] { k.kmode = KMode::Follow; k.lead = -1; k.playCd = restDur(20, 60); };
+    // After a play session they have a good long rest before the next one.
+    auto stopPlay = [&] { k.kmode = KMode::Follow; k.lead = -1; k.playCd = longDur(40, 120); };
 
-    if (k.energy < 25 || momAsleep) {
+    // When mom settles down for a nap, a well-rested kitten sometimes stays up and goes exploring.
+    if (momAsleep && !k.sawMomNap) {
+        k.sawMomNap = true;
+        k.napOut = k.energy > 70 && k.kmode != KMode::Nap && rng_.chance(0.35f);
+        if (k.napOut && k.kmode == KMode::Follow) startExplore(k, idx, false);
+    } else if (!momAsleep) {
+        k.sawMomNap = false;
+        k.napOut = false;
+    }
+    if (k.napOut && k.kmode != KMode::Explore) k.napOut = false; // back from the adventure: time to curl up
+
+    if (k.energy < 25 || (momAsleep && !k.napOut)) {
         k.kmode = KMode::Nap; // explorers come home for a nap too
         k.lead = -1;
     } else if (k.kmode == KMode::Nap) {
@@ -1352,7 +1449,7 @@ void World::kittenThink(Cat& k, int idx, float dt) {
     }
     if (k.kmode != KMode::Follow && k.kmode != KMode::Nap && k.modeTime > k.modeLimit) stopPlay();
 
-    // Now and then, pick something to play at.
+    // Now and then, start a play session or an outing.
     if (k.kmode == KMode::Follow && k.playCd <= 0 && k.energy > 30 && rng_.uni() < dt * 0.45f * activity) {
         const bool canWrestle = sib && sib->kmode == KMode::Follow && std::fabs(sib->x - k.x) < 150 &&
                                 sib->state != CatState::Sleep && sib->state != CatState::Held && sib->energy > 35;
@@ -1376,38 +1473,27 @@ void World::kittenThink(Cat& k, int idx, float dt) {
             int pick = 0;
             while (pick < count - 1 && r >= w[pick]) r -= w[pick++];
             k.modeTime = 0;
-            k.modeLimit = rng_.range(6, 14);
+            // Play sessions run until they're done (or tired), not just a few seconds.
             switch (pick) {
             case 0:
                 k.kmode = KMode::Wrestle;
+                k.modeLimit = longDur(30, 90);
                 sib->kmode = KMode::Wrestle;
                 sib->modeTime = 0;
                 sib->modeLimit = k.modeLimit;
                 setState(*sib, CatState::Chase, 30);
                 break;
-            case 1: k.kmode = KMode::TailPounce; break;
-            case 2: k.kmode = KMode::Toy; k.toy = toy; break;
-            case 3: k.kmode = KMode::Bug; k.bugId = bug; break;
+            case 1: k.kmode = KMode::TailPounce; k.modeLimit = rng_.range(15, 35); break;
+            case 2: k.kmode = KMode::Toy; k.toy = toy; k.modeLimit = longDur(30, 60); break;
+            case 3: k.kmode = KMode::Bug; k.bugId = bug; k.modeLimit = rng_.range(20, 40); break;
             default:
-                k.kmode = KMode::Explore;
-                k.lead = -1;
-                k.waypoints = 4 + int(rng_.next() % 5);
-                k.exploreDone = false;
-                k.modeLimit = rng_.range(45, 110);
-                pickWaypoint(k);
-                if (pick == 5) {
-                    sib->kmode = KMode::Explore;
-                    sib->lead = idx;
-                    sib->modeTime = 0;
-                    sib->modeLimit = k.modeLimit + 10;
-                }
+                startExplore(k, idx, pick == 5);
                 return;
             }
             setState(k, CatState::Chase, 30);
             return;
         }
     }
-
     auto approach = [&](float tx, float speed) {
         // Each kitten has its own pace that drifts a little, so siblings never move in lockstep.
         speed *= k.speedMul * (1 + 0.12f * std::sin(time_ * 1.7f + k.wobble) + 0.06f * std::sin(time_ * 4.3f + k.wobble * 2));
@@ -1415,7 +1501,7 @@ void World::kittenThink(Cat& k, int idx, float dt) {
         const CatState want = speed > 40 ? CatState::Run : CatState::Walk;
         if (k.state != CatState::Chase && k.state != want) setState(k, want, 30);
         // Now and then a running kitten bounds along with a little skip.
-        if (speed > 40 && rng_.uni() < dt * 0.35f * activity) {
+        if (speed > 40 && rng_.uni() < dt * 0.12f * activity) {
             k.vx = k.facing * speed;
             k.vy = -rng_.range(60, 90);
             setState(k, CatState::Hop, 10, 0.06f);
@@ -1437,21 +1523,26 @@ void World::kittenThink(Cat& k, int idx, float dt) {
         const bool momStill = m.curSpeed == 0 && m.y >= groundY_ - 0.5f;
         if (k.kmode == KMode::Follow && !momAsleep && momStill && std::fabs(m.x - k.x) < k.leash * (moving ? 0.5f : 1.f))
             wantMove = false;
+        // Keep running until well caught up (and only start once well behind), so the gait doesn't flicker.
+        const float dash = k.state == CatState::Run ? k.dashDist * 0.5f : k.dashDist;
         if (wantMove) {
-            approach(tx, std::fabs(d) > k.dashDist ? 70.f : 32.f);
+            approach(tx, std::fabs(d) > dash ? 70.f : 32.f);
+        } else if (k.kmode == KMode::Follow && !momStill && !momAsleep && moving) {
+            // Mom's still on the move: fall in step behind her instead of stopping and starting.
+            approach(tx, std::max(m.curSpeed, 20.f));
         } else if (k.kmode == KMode::Nap) {
             k.facing = m.facing;
             setState(k, CatState::Yawn, 0.8f, 0.2f);
         } else if (moving) {
             k.facing = m.x >= k.x ? 1 : -1;
-            setState(k, rng_.chance(0.6f) ? CatState::Sit : CatState::Idle, restDur(2, 5));
+            setState(k, rng_.chance(0.6f) ? CatState::Sit : CatState::Idle, longDur(8, 25));
         } else if (k.st >= k.dur) {
             float r = rng_.uni();
             if (r < 0.03f * activity && k.energy > 50) {
                 kittenRoll(k, rng_.chance(0.5f) ? 1 : -1, 0, 1); // a happy flop and roll
                 break;
             }
-            setState(k, r < 0.55f ? CatState::Sit : r < 0.8f ? CatState::Idle : CatState::Groom, restDur(2, 5));
+            setState(k, r < 0.55f ? CatState::Sit : r < 0.8f ? CatState::Idle : CatState::Groom, longDur(8, 25));
             if (rng_.chance(0.08f * activity)) meow(k, 1);
         }
         break;
@@ -1461,11 +1552,12 @@ void World::kittenThink(Cat& k, int idx, float dt) {
             stopPlay();
             break;
         }
+        if ((k.state == CatState::Sit || k.state == CatState::Idle) && k.st < k.dur) break; // catching its breath
         const float d = sib->x - k.x;
         if (std::fabs(d) > 12) approach(sib->x - Sgn(d) * 8, 65);
         else if (rng_.uni() < dt * 0.15f) {
             kittenRoll(k, d >= 0 ? -1 : 1, 0, 1); // flop over playfully
-        } else if (sib->y >= groundY_ - 0.5f && sib->state != CatState::Roll && rng_.uni() < dt * 3) {
+        } else if (sib->y >= groundY_ - 0.5f && sib->state != CatState::Roll && rng_.uni() < dt * 1.2f) {
             k.facing = d >= 0 ? 1 : -1;
             setState(k, CatState::Crouch, rng_.range(0.2f, 0.5f));
         }
@@ -1473,6 +1565,7 @@ void World::kittenThink(Cat& k, int idx, float dt) {
     }
     case KMode::TailPounce: {
         if (m.state != CatState::Sit && m.state != CatState::Idle && m.state != CatState::Groom) { stopPlay(); break; }
+        if ((k.state == CatState::Sit || k.state == CatState::Idle) && k.st < k.dur) break; // catching its breath
         const float tail = clampX(m.x - m.facing * 16);
         const float d = tail - k.x;
         if (std::fabs(d) > 12) approach(tail - Sgn(d) * 10, 32);
@@ -1484,6 +1577,7 @@ void World::kittenThink(Cat& k, int idx, float dt) {
     }
     case KMode::Toy: {
         if (k.toy < 0 || k.toy >= int(toys_.size()) || toys_[k.toy].held) { stopPlay(); break; }
+        if ((k.state == CatState::Sit || k.state == CatState::Idle) && k.st < k.dur) break; // catching its breath
         const Toy& t = toys_[k.toy];
         const float d = t.x - k.x, reach = 8 + t.r;
         if (std::fabs(d) > reach) approach(t.x - Sgn(d) * (reach - 2), std::fabs(d) > 40 ? 70.f : 32.f);
@@ -1515,21 +1609,25 @@ void World::kittenThink(Cat& k, int idx, float dt) {
             if (!sib || sib->kmode != KMode::Explore || sib->lead >= 0) { stopPlay(); break; }
             const float tx = clampX(sib->x - sib->facing * (16.f + k.lagDist * 0.6f));
             const float d = tx - k.x;
+            const bool leaderMoving = sib->curSpeed > 0;
+            const float dash = k.state == CatState::Run ? k.dashDist * 0.5f : k.dashDist;
             if (std::fabs(d) > (moving ? 3.f : k.lagDist)) {
-                approach(tx, std::fabs(d) > k.dashDist ? 70.f : 32.f);
+                approach(tx, std::fabs(d) > dash ? 70.f : 32.f);
+            } else if (moving && leaderMoving) {
+                approach(tx, std::max(sib->curSpeed, 20.f)); // keep in step while the leader is walking
             } else if (moving) {
                 k.facing = sib->x >= k.x ? 1 : -1;
-                setState(k, rng_.chance(0.6f) ? CatState::Sit : CatState::Idle, restDur(1.5f, 4));
+                setState(k, rng_.chance(0.6f) ? CatState::Sit : CatState::Idle, longDur(3, 10));
             } else if (k.st >= k.dur) {
                 const float r = rng_.uni();
-                setState(k, r < 0.5f ? CatState::Sit : r < 0.8f ? CatState::Idle : CatState::Groom, restDur(2, 4));
+                setState(k, r < 0.5f ? CatState::Sit : r < 0.8f ? CatState::Idle : CatState::Groom, longDur(5, 15));
             }
             break;
         }
         if (!moving && k.st < k.dur) break; // pausing at a stop
         if (k.exploreDone) { // time to head back to mom
             stopPlay();
-            k.playCd = rng_.range(4, 12); // but not for long: kittens like to roam
+            k.playCd = longDur(30, 90); // a rest, then off again: kittens like to roam
             break;
         }
         const float d = k.exploreX - k.x;
@@ -1545,7 +1643,7 @@ void World::kittenThink(Cat& k, int idx, float dt) {
             setState(k, CatState::Sniff, restDur(1.5f, 3), 0.3f);
         } else {
             const float r = rng_.uni();
-            setState(k, r < 0.35f ? CatState::Sit : r < 0.7f ? CatState::Idle : CatState::Groom, restDur(1.5f, 4));
+            setState(k, r < 0.35f ? CatState::Sit : r < 0.7f ? CatState::Idle : CatState::Groom, longDur(5, 15));
             if (rng_.chance(0.1f)) meow(k, 1);
         }
         if (--k.waypoints <= 0) {
@@ -1553,7 +1651,7 @@ void World::kittenThink(Cat& k, int idx, float dt) {
             // At the last stop it often settles in for a while before heading home.
             const float r = rng_.uni();
             if (r < 0.25f && k.energy < 80) setState(k, CatState::Yawn, 0.8f, 0.2f); // a catnap away from mom
-            else if (r < 0.75f) setState(k, rng_.chance(0.6f) ? CatState::Sit : CatState::Groom, restDur(6, 15));
+            else if (r < 0.75f) setState(k, rng_.chance(0.6f) ? CatState::Sit : CatState::Groom, longDur(15, 40));
         } else {
             pickWaypoint(k);
         }
@@ -1575,7 +1673,7 @@ void World::pickWaypoint(Cat& k) {
     float dir = rng_.chance(0.5f) ? 1.f : -1.f;
     if (k.x < w_ * 0.15f) dir = 1;
     else if (k.x > w_ * 0.85f) dir = -1;
-    k.exploreX = clampX(k.x + dir * rng_.range(50, 200));
+    k.exploreX = clampX(k.x + dir * rng_.range(100, 300));
     k.exploreSniff = false;
 }
 
@@ -1750,6 +1848,7 @@ void World::onCatClicked(int who) {
     Cat& c = cat_;
     if (c.state == CatState::Sleep || c.state == CatState::Yawn) {
         c.happyAfterWake = true;
+        startPhase(Phase::Lounge);
         c.sleepMin = 0;
         setState(CatState::Wake, 1.6f, 0.4f);
         return;
@@ -1836,6 +1935,7 @@ void World::addToy(ToyKind kind) {
     for (Toy& o : toys_) o.held = false;
     if (drag_ == Drag::Toy) drag_ = Drag::None;
     cat_.boredom = std::min(100.f, cat_.boredom + 25);
+    if (!sleeping() && cat_.mood != Phase::Play) startPhase(Phase::Play);
     if (cat_.goal == Goal::Play) cat_.toy = int(toys_.size()) - 1;
 }
 
@@ -1853,13 +1953,14 @@ void World::napNow() {
     Cat& c = cat_;
     if (c.state == CatState::Held) return;
     c.goal = Goal::None;
-    c.sleepMin = 25;
+    startPhase(Phase::Nap);
+    c.sleepMin = 0;
     c.y = groundY_;
     setState(CatState::Yawn, 1.0f, 0.2f);
 }
 
 void World::wakeUp() {
-    if (sleeping()) { cat_.sleepMin = 0; setState(CatState::Wake, 1.6f, 0.4f); }
+    if (sleeping()) { cat_.sleepMin = 0; startPhase(Phase::Lounge); setState(CatState::Wake, 1.6f, 0.4f); }
 }
 
 bool World::sleeping() const { return cat_.state == CatState::Sleep || cat_.state == CatState::Yawn; }

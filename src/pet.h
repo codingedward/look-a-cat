@@ -23,6 +23,8 @@ enum class AfterWalk : uint8_t { None, Nap, Sniff };
 enum class Eyes { Open, Closed, Happy, Wide };
 // What a kitten is up to between moment-to-moment states.
 enum class KMode : uint8_t { Follow, Wrestle, TailPounce, Toy, Bug, Nap, Explore };
+// Mom's longer-running mood, lasting minutes: picks which moment-to-moment states make sense.
+enum class Phase : uint8_t { Lounge, Stroll, Play, Nap };
 
 struct Leg { float tx, ty, fx, fy; };
 // All-float so poses can be blended component-wise.
@@ -57,6 +59,10 @@ struct Cat {
     float blinkTimer = 3, blinkLeft = 0;
     float fxTimer = 0, startleCd = 0, huntCd = 3, grumpy = 0, disturb = 0, sleepMin = 0;
     float faceTimer = 0, faceDelay = 1; // mom turning to face her settled kittens
+    Phase mood = Phase::Lounge; // mom's current phase
+    float phaseTime = 0, phaseLen = 120;
+    int strollDir = 1;
+    bool sawMomNap = false, napOut = false; // kittens: decided whether to stay up while mom naps
     bool batHit = false, happyAfterWake = false;
     Pose pose{}, from{};
     float blendT = 1, blendDur = 0.12f;
@@ -107,6 +113,7 @@ public:
     void wakeUp();
     bool sleeping() const;
     bool busy() const;
+    Phase phase() const { return cat_.mood; }
     void setKittens(int count);
     int kittenCount() const { return int(kittens_.size()); }
     const Cat& cat() const { return cat_; }
@@ -145,6 +152,12 @@ private:
     void updateParticles(float dt);
     void chooseNext();
     float restDur(float lo, float hi);
+    // Long, relaxed durations: calmer activity settings stretch them out.
+    float longDur(float lo, float hi);
+    void startPhase(Phase p);
+    Phase nextPhase();
+    void beginNap();
+    void walkToSniff(float flowerX);
     void startPlay();
     void endGoal();
     void startle();
@@ -158,6 +171,7 @@ private:
     void kittenPounce(Cat& k, float targetX, float vy);
     void kittenRoll(Cat& k, int dir, float vx, int turns);
     void pickWaypoint(Cat& k);
+    void startExplore(Cat& k, int idx, bool withSibling);
 
     void spawn(PKind k, float x, float y, int facing = 0);
     float clampX(float x) const;

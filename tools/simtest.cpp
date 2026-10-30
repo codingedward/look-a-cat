@@ -119,6 +119,9 @@ int main(int argc, char** argv) {
     int kModes[7] = {}, exploreLeads = 0, exploreTagAlongs = 0, cuddles = 0, kittenMaxStuck = 0, rolls = 0;
     double speedGap = 0, farthestWander = 0; int trotFrames = 0, kittenAwakeFrames = 0, kittenFarFrames = 0, familyAwakeFrames = 0, huddledFrames = 0;
     int faceChecks = 0, faceOk = 0;
+    int phaseCount[4] = {}; double phaseSeconds[4] = {}; int momSleeps = 0; double momSleepSeconds = 0;
+    int kitStateChanges = 0; double kitAwakeSeconds = 0;
+    std::map<CatState, int> kitEntries;
     float oneSidedTime = 0;
     {
         // Pace when left completely alone: no cursor, toys or clicks.
@@ -137,7 +140,13 @@ int main(int argc, char** argv) {
         CatState lastKState[2] = { CatState::Sit, CatState::Sit };
         int kStuck[2] = {};
         for (int i = 0; i < int(3 * 3600 / dt); ++i) {
+            const Phase phaseBefore = q.phase();
+            const bool momWasAsleep = q.cat().state == CatState::Sleep;
             q.update(dt);
+            phaseSeconds[int(q.phase())] += dt;
+            if (q.phase() != phaseBefore || i == 0) phaseCount[int(q.phase())]++;
+            if (q.cat().state == CatState::Sleep) { momSleepSeconds += dt; if (!momWasAsleep) ++momSleeps; }
+            for (const Cat& kit : q.kittens()) if (kit.state != CatState::Sleep && kit.state != CatState::Yawn) kitAwakeSeconds += dt;
             if (i == int(3600 / dt)) q.addToy(ToyKind::Yarn); // an hour in, leave a toy lying around
             {
                 const Cat& a = q.kittens()[0];
@@ -189,6 +198,8 @@ int main(int argc, char** argv) {
                 }
                 if (kit.kmode == KMode::Explore) farthestWander = std::max(farthestWander, double(std::fabs(kit.x - q.cat().x)));
                 if (kit.state != lastKState[k]) {
+                    ++kitStateChanges;
+                    kitEntries[kit.state]++;
                     if (kit.state == CatState::Roll) ++rolls;
                     if (kit.state == CatState::Sleep && q.sleeping() && std::fabs(kit.x - q.cat().x) < 24) ++cuddles;
                     lastKState[k] = kit.state;
@@ -230,13 +241,21 @@ int main(int argc, char** argv) {
                     exploreLeads - exploreTagAlongs, exploreTagAlongs, farthestWander, kittenAwakeFrames ? 100.0 * kittenFarFrames / kittenAwakeFrames : 0.0);
         std::printf("kittens: all three huddled within 40 px %.0f%% of their awake time\n", familyAwakeFrames ? 100.0 * huddledFrames / familyAwakeFrames : 0.0);
         std::printf("mom: faced her settled kittens in %.1f%% of %.0f s checked\n", faceChecks ? 100.0 * faceOk / faceChecks : 0.0, faceChecks * dt);
+        static const char* kPhaseNames[] = { "lounge", "stroll", "play", "nap" };
+        std::printf("mom phases:");
+        for (int p = 0; p < 4; ++p)
+            std::printf(" %s %d x avg %.1f min;", kPhaseNames[p], phaseCount[p], phaseCount[p] ? phaseSeconds[p] / phaseCount[p] / 60 : 0.0);
+        std::printf(" naps avg %.1f min\n", momSleeps ? momSleepSeconds / momSleeps / 60 : 0.0);
+        std::printf("kittens: %.1f state changes/min while awake (entries:", kitAwakeSeconds > 0 ? kitStateChanges / (kitAwakeSeconds / 60) : 0.0);
+        for (auto& [st, n] : kitEntries) std::printf(" %s %d", Name(st), n);
+        std::printf(")\n");
         std::printf("kittens: %d rolls; while both trot after mom their speeds differ by %.0f%% on average\n", rolls,
                     trotFrames ? 100 * speedGap / trotFrames : 0.0);
     }
-    bool pass = failures == 0 && timeIn[CatState::Sleep] > 0 && playFrames > 0 && huntFrames > 0 && maxStuck * dt < 120 &&
+    bool pass = failures == 0 && timeIn[CatState::Sleep] > 0 && playFrames > 0 && huntFrames > 0 && maxStuck * dt < 240 &&
                 gardenFrames > 0 && gardenMismatches == 0 && sniffs > 0 && tree_naps > 0 && bugChases > 0 && perches > 0 &&
                 meows > 0 && kModes[int(KMode::Wrestle)] > 0 && kModes[int(KMode::TailPounce)] > 0 &&
-                kModes[int(KMode::Toy)] > 0 && cuddles > 0 && kittenMaxStuck * dt < 120 && rolls > 0 && trotFrames > 0 && speedGap / trotFrames > 0.05 &&
+                kModes[int(KMode::Toy)] > 0 && cuddles > 0 && kittenMaxStuck * dt < 240 && rolls > 0 && trotFrames > 0 && speedGap / trotFrames > 0.05 &&
                 exploreLeads - exploreTagAlongs > 0 && exploreTagAlongs > 0 && farthestWander > 100 &&
                 // Kittens should roam rather than stay glued to mom.
                 familyAwakeFrames > 0 && huddledFrames < 0.25 * familyAwakeFrames && kittenFarFrames > 0.2 * kittenAwakeFrames &&
