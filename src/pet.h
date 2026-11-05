@@ -50,6 +50,10 @@ struct Cat {
     float meowTimer = 0, meowCd = 20;
     float st = 0, dur = 2;
     float phase = 0, curSpeed = 0;
+    float moveSpeed = 0; // ground speed that builds up and dies away (curSpeed is this frame's, 0 when not walking)
+    bool moved = false;
+    int drawFacing = 1;  // the way the sprite faces; lags facing while it turns round
+    float turnT = 1;     // turn-round progress, 1 when not turning
     float energy = 85, boredom = 30;
     float targetX = 0, pounceTarget = 0;
     int toy = -1;
@@ -128,8 +132,9 @@ public:
 
 private:
     // Shared by mom and kittens.
-    void setState(Cat& c, CatState s, float dur, float blend = 0.12f);
+    void setState(Cat& c, CatState s, float dur, float blend = -1); // blend < 0: pick one to suit the change
     bool moveToward(Cat& c, float tx, float speed, float dt);
+    void coast(Cat& c, float dt);
     bool airborne(Cat& c, float dt);
     void kickToys(Cat& c);
     Pose targetPose(const Cat& c) const;
@@ -141,7 +146,7 @@ private:
     void renderCat(Cat& c, Sprite& cv, std::vector<IRect>& rects);
 
     // Mom.
-    void setState(CatState s, float dur, float blend = 0.12f) { setState(cat_, s, dur, blend); }
+    void setState(CatState s, float dur, float blend = -1) { setState(cat_, s, dur, blend); }
     bool moveToward(float tx, float speed, float dt) { return moveToward(cat_, tx, speed, dt); }
     bool airborne(float dt) { return airborne(cat_, dt); }
     void meow(int word) { meow(cat_, word); }

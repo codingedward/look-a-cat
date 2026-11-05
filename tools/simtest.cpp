@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
     std::printf("activity %.2f\n", w.activity);
     int sniffs = 0, naps = 0, tree_naps = 0, bugChases = 0, perches = 0, zaps = 0, maxBugs = 0, meows = 0;
     int kModes[7] = {}, exploreLeads = 0, exploreTagAlongs = 0, cuddles = 0, kittenMaxStuck = 0, rolls = 0;
-    double speedGap = 0, farthestWander = 0; int trotFrames = 0, kittenAwakeFrames = 0, kittenFarFrames = 0, familyAwakeFrames = 0, huddledFrames = 0;
+    double speedGap = 0, farthestWander = 0, jerkRate = 1; int trotFrames = 0, kittenAwakeFrames = 0, kittenFarFrames = 0, familyAwakeFrames = 0, huddledFrames = 0;
     int faceChecks = 0, faceOk = 0;
     int phaseCount[4] = {}; double phaseSeconds[4] = {}; int momSleeps = 0; double momSleepSeconds = 0;
     int kitStateChanges = 0; double kitAwakeSeconds = 0;
@@ -139,10 +139,29 @@ int main(int argc, char** argv) {
         KMode lastMode[2] = { KMode::Follow, KMode::Follow };
         CatState lastKState[2] = { CatState::Sit, CatState::Sit };
         int kStuck[2] = {};
+        // Smoothness: how often a cat's ground speed jumps sharply from one frame to the next.
+        float prevX[3] = {}, prevV[3] = {};
+        bool prevOk[3] = {};
+        long smoothFrames = 0, jerks = 0;
         for (int i = 0; i < int(3 * 3600 / dt); ++i) {
             const Phase phaseBefore = q.phase();
             const bool momWasAsleep = q.cat().state == CatState::Sleep;
             q.update(dt);
+            for (int j = 0; j < 3; ++j) {
+                const Cat& cc = j == 0 ? q.cat() : q.kittens()[j - 1];
+                bool okNow = cc.y >= q.groundY() - 0.5f;
+                switch (cc.state) {
+                case CatState::Crouch: case CatState::Pounce: case CatState::Hop: case CatState::Startled: case CatState::Fall:
+                case CatState::Land: case CatState::Bat: case CatState::Held: case CatState::Roll: okNow = false; break;
+                default: break;
+                }
+                const float v = std::fabs(cc.x - prevX[j]) / dt;
+                if (okNow && prevOk[j]) {
+                    ++smoothFrames;
+                    if (std::fabs(v - prevV[j]) > 30) ++jerks;
+                }
+                prevX[j] = cc.x; prevV[j] = v; prevOk[j] = okNow;
+            }
             phaseSeconds[int(q.phase())] += dt;
             if (q.phase() != phaseBefore || i == 0) phaseCount[int(q.phase())]++;
             if (q.cat().state == CatState::Sleep) { momSleepSeconds += dt; if (!momWasAsleep) ++momSleeps; }
@@ -251,6 +270,9 @@ int main(int argc, char** argv) {
         std::printf(")\n");
         std::printf("kittens: %d rolls; while both trot after mom their speeds differ by %.0f%% on average\n", rolls,
                     trotFrames ? 100 * speedGap / trotFrames : 0.0);
+        jerkRate = smoothFrames ? double(jerks) / smoothFrames : 1.0;
+        std::printf("smoothness: %ld sudden speed changes (>30 px/s in one frame) in %ld grounded frames (%.3f%%)\n",
+                    jerks, smoothFrames, 100 * jerkRate);
     }
     bool pass = failures == 0 && timeIn[CatState::Sleep] > 0 && playFrames > 0 && huntFrames > 0 && maxStuck * dt < 240 &&
                 gardenFrames > 0 && gardenMismatches == 0 && sniffs > 0 && tree_naps > 0 && bugChases > 0 && perches > 0 &&
@@ -259,7 +281,9 @@ int main(int argc, char** argv) {
                 exploreLeads - exploreTagAlongs > 0 && exploreTagAlongs > 0 && farthestWander > 100 &&
                 // Kittens should roam rather than stay glued to mom.
                 familyAwakeFrames > 0 && huddledFrames < 0.25 * familyAwakeFrames && kittenFarFrames > 0.2 * kittenAwakeFrames &&
-                faceChecks > 0 && faceOk > 0.95 * faceChecks;
+                faceChecks > 0 && faceOk > 0.95 * faceChecks &&
+                // Movement should speed up, slow down and turn smoothly rather than start and stop dead.
+                jerkRate < 0.0003;
     {
         // Turning garden parts off must only remove plants, never move the remaining ones.
         Garden all, grass, noFlowers;

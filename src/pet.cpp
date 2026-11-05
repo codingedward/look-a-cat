@@ -14,6 +14,8 @@ constexpr size_t kMaxToys = 6;
 float Lerp(float a, float b, float t) { return a + (b - a) * t; }
 float Smooth(float t) { t = std::clamp(t, 0.f, 1.f); return t * t * (3 - 2 * t); }
 float Sgn(float v) { return v < 0 ? -1.f : 1.f; }
+// 0 at walking pace, 1 at a run, easing between so the gait changes smoothly with speed.
+float RunBlend(float speed) { return Smooth((speed - 38) / 20); }
 
 static_assert(sizeof(Pose) % sizeof(float) == 0, "Pose must be all floats");
 Pose LerpPose(const Pose& a, const Pose& b, float t) {
@@ -476,7 +478,30 @@ void World::feedMouse(bool valid, float x, float y, float dt) {
     m.x = x; m.y = y;
 }
 
+// How long the body takes to move from one state's pose into the next: lying down and getting up
+// are slow, settling between resting poses is unhurried, and reactions stay quick.
+static float BlendTime(CatState from, CatState to) {
+    auto quick = [](CatState s) {
+        switch (s) {
+        case CatState::Crouch: case CatState::Pounce: case CatState::Hop: case CatState::Startled:
+        case CatState::Fall: case CatState::Land: case CatState::Bat: case CatState::Held: case CatState::Roll: return true;
+        default: return false;
+        }
+    };
+    auto resting = [](CatState s) {
+        return s == CatState::Idle || s == CatState::Sit || s == CatState::Groom || s == CatState::Yawn ||
+               s == CatState::Happy || s == CatState::Sniff;
+    };
+    if (quick(to)) return 0.12f;
+    if (quick(from)) return 0.22f;
+    if (from == CatState::Sleep || to == CatState::Sleep) return 1.0f;
+    if (from == CatState::Wake || from == CatState::Stretch || to == CatState::Wake || to == CatState::Stretch) return 0.5f;
+    if (resting(from) && resting(to)) return 0.45f;
+    return 0.3f; // setting off or settling down
+}
+
 void World::setState(Cat& c, CatState s, float dur, float blend) {
+    if (blend < 0) blend = BlendTime(c.state, s);
     c.from = c.pose;
     // A finished tumble ends a whole number of turns round; blend from upright, not back through the spin.
     c.from.roll = std::remainder(c.from.roll, 6.2831853f);
@@ -520,6 +545,8 @@ void World::update(float dt) {
     updateToys(dt);
     updateCat(dt);
     for (size_t i = 0; i < kittens_.size(); ++i) updateKitten(kittens_[i], int(i), dt);
+    if (!cat_.moved) coast(cat_, dt);
+    for (Cat& k : kittens_) if (!k.moved) coast(k, dt);
     updateParticles(dt);
 
     // Things moving along the ground brush the plants aside.
@@ -592,16 +619,35 @@ void World::kickToys(Cat& c) {
 
 bool World::moveToward(Cat& c, float tx, float speed, float dt) {
     tx = clampX(tx);
-    float d = tx - c.x;
-    if (std::fabs(d) < 1.0f) return true;
-    c.facing = d > 0 ? 1 : -1;
-    float step = std::min(std::fabs(d), speed * dt);
-    c.x = clampX(c.x + c.facing * step);
-    c.curSpeed = speed;
-    // Shorter legs take more steps for the same distance.
-    c.phase += speed * dt * (speed > 40 ? 0.26f : 0.48f) * c.gait / (c.kitten ? kKittenScale : 1.f);
+    const float d = tx - c.x;
+    c.moved = true;
+    if (std::fabs(d) < 1.0f) { c.moveSpeed = 0; return true; }
+    const int dir = d > 0 ? 1 : -1;
+    // Speed builds up and dies away instead of switching on and off.
+    const float accel = std::max(90.f, speed * 2.5f), brake = accel * 1.6f;
+    if (dir != c.facing && c.moveSpeed > 12) {
+        // Heading back the other way: pull up first (carrying on a touch), then turn round.
+        c.moveSpeed = std::max(0.f, c.moveSpeed - brake * dt);
+        c.x = clampX(c.x + c.facing * c.moveSpeed * dt);
+    } else {
+        c.facing = dir;
+        const float want = std::min(speed, std::sqrt(2 * brake * std::fabs(d)) + 8); // ease into the stop
+        c.moveSpeed = c.moveSpeed < want ? std::min(want, c.moveSpeed + accel * dt) : std::max(want, c.moveSpeed - brake * dt);
+        c.x = clampX(c.x + dir * std::min(std::fabs(d), c.moveSpeed * dt));
+    }
+    c.curSpeed = std::max(c.moveSpeed, 1.f);
+    // Shorter legs take more steps for the same distance; the stride lengthens as a walk becomes a run.
+    c.phase += c.moveSpeed * dt * Lerp(0.48f, 0.26f, RunBlend(c.moveSpeed)) * c.gait / (c.kitten ? kKittenScale : 1.f);
     kickToys(c);
     return std::fabs(tx - c.x) < 1.0f;
+}
+
+// Stopping mid-stride (when plans change) carries on a few pixels while the momentum dies away.
+void World::coast(Cat& c, float dt) {
+    if (c.moveSpeed <= 0) return;
+    if (c.y < groundY_ - 0.5f || c.state == CatState::Held || c.state == CatState::Roll) { c.moveSpeed = 0; return; }
+    c.moveSpeed = std::max(0.f, c.moveSpeed - 400 * dt);
+    c.x = clampX(c.x + c.facing * c.moveSpeed * dt);
 }
 
 bool World::airborne(Cat& c, float dt) {
@@ -612,6 +658,8 @@ bool World::airborne(Cat& c, float dt) {
     if (c.x > w_ - 14) { c.x = w_ - 14.f; c.vx = -std::fabs(c.vx) * 0.3f; }
     if (c.y < 30) { c.y = 30; c.vy = std::max(c.vy, 0.f); }
     if (std::fabs(c.vx) > 5) c.facing = c.vx > 0 ? 1 : -1;
+    c.moveSpeed = std::min(std::fabs(c.vx), 120.f); // carry the momentum on after landing
+    c.moved = true;
     if (c.y >= groundY_ && c.vy >= 0) {
         float impact = c.vy;
         c.y = groundY_;
@@ -786,8 +834,20 @@ void World::beginNap() {
 void World::chooseNext() {
     Cat& c = cat_;
     // Phases only change at natural breaks like this one; exhaustion cuts any phase short.
+    const Phase was = c.mood;
     if (c.energy < 22 && c.mood != Phase::Nap) startPhase(Phase::Nap);
     else if (c.phaseTime > c.phaseLen) startPhase(nextPhase());
+
+    // A beat between moods, so she never flips straight from one to the next: a wash to cool down
+    // after playing, and a stretch or a look around before setting off.
+    if (c.mood != was && c.mood != Phase::Nap) {
+        if (was == Phase::Play) { setState(rng_.chance(0.6f) ? CatState::Groom : CatState::Sit, rng_.range(5, 10)); return; }
+        if (c.mood != Phase::Lounge) {
+            if (rng_.chance(0.6f)) setState(CatState::Stretch, 1.8f, 0.5f);
+            else { setState(CatState::Idle, rng_.range(2, 4)); c.lookTimer = 0; }
+            return;
+        }
+    }
 
     float flowerX = 0;
     switch (c.mood) {
@@ -850,6 +910,7 @@ void World::updateCat(float dt) {
     Cat& c = cat_;
     c.st += dt;
     c.phaseTime += dt;
+    c.moved = false;
     // How readily she gets drawn into chasing the cursor or a bug depends on her mood.
     const float lively = c.mood == Phase::Play ? 2.f : c.mood == Phase::Stroll ? 1.f : c.mood == Phase::Lounge ? 0.3f : 0.f;
     c.curSpeed = 0;
@@ -1121,7 +1182,7 @@ void World::updateCat(float dt) {
     case CatState::Yawn:
         if (c.st >= c.dur) {
             c.sleepMin = std::max(c.sleepMin, c.mood == Phase::Nap ? c.phaseLen - c.phaseTime : restDur(15, 30));
-            setState(CatState::Sleep, 0, 0.7f);
+            setState(CatState::Sleep, 0, 1.0f);
         }
         break;
     case CatState::Sleep:
@@ -1132,7 +1193,7 @@ void World::updateCat(float dt) {
         if (c.st > c.sleepMin && c.energy > 60) {
             c.sleepMin = 0;
             startPhase(nextPhase());
-            setState(CatState::Wake, 1.6f, 0.4f);
+            setState(CatState::Wake, 3.0f, 1.0f); // sit up groggily, yawn, then a long stretch
         }
         break;
     case CatState::Wake:
@@ -1140,7 +1201,9 @@ void World::updateCat(float dt) {
         if (c.st >= c.dur) {
             if (c.happyAfterWake) { c.happyAfterWake = false; setState(CatState::Happy, 2.6f); }
             else {
-                setState(CatState::Idle, restDur(1, 2), 0.3f);
+                // Take a moment to come round before getting on with anything.
+                setState(c.state == CatState::Wake ? CatState::Sit : CatState::Idle,
+                         c.state == CatState::Wake ? restDur(3, 7) : restDur(1, 2));
                 if (rng_.chance(0.25f)) meow(0); // good-morning meow
             }
         }
@@ -1157,6 +1220,18 @@ void World::updateCat(float dt) {
 
 void World::blendPose(Cat& c, float dt) {
     c.blendT += dt;
+    // Turning round takes a moment: the sprite flips halfway through, while the body is foreshortened.
+    if (c.y < groundY_ - 0.5f || c.state == CatState::Held || c.state == CatState::Roll) {
+        c.drawFacing = c.facing;
+        c.turnT = 1;
+    } else if (c.turnT >= 1) {
+        if (c.facing != c.drawFacing) c.turnT = 0;
+    } else {
+        const bool flipping = c.facing != c.drawFacing;
+        if ((c.turnT < 0.5f) != flipping) c.turnT = 1 - c.turnT; // changed its mind partway round
+        c.turnT = std::min(1.f, c.turnT + dt / (c.kitten ? 0.2f : 0.28f));
+        if (c.turnT >= 0.5f) c.drawFacing = c.facing;
+    }
     Pose target = targetPose(c);
     if (c.grumpy > 0) target.earsBack = std::max(target.earsBack, 0.8f);
     if (c.meowTimer > 0) { c.meowTimer -= dt; target.mouth = 1; target.tongue = 0; }
@@ -1227,6 +1302,7 @@ void World::kittenDecide(Cat& k) {
 void World::updateKitten(Cat& k, int idx, float dt) {
     k.st += dt;
     k.curSpeed = 0;
+    k.moved = false;
     k.modeTime += dt;
     k.playCd -= dt;
     k.grumpy = std::max(0.f, k.grumpy - dt);
@@ -1379,7 +1455,7 @@ void World::updateKitten(Cat& k, int idx, float dt) {
     case CatState::Yawn:
         if (k.st >= k.dur) {
             k.sleepMin = longDur(60, 180); // kittens nap properly
-            setState(k, CatState::Sleep, 0, 0.6f);
+            setState(k, CatState::Sleep, 0, 1.0f);
         }
         break;
     case CatState::Sleep: {
@@ -1390,13 +1466,13 @@ void World::updateKitten(Cat& k, int idx, float dt) {
         const bool momAwake = m.state != CatState::Sleep && m.state != CatState::Yawn;
         if (momAwake && k.energy > 60 && k.st > k.sleepMin) {
             k.kmode = KMode::Follow;
-            setState(k, CatState::Wake, 1.2f, 0.4f);
+            setState(k, CatState::Wake, rng_.range(2.2f, 3.0f), 0.9f);
         }
         break;
     }
     case CatState::Wake:
     case CatState::Stretch:
-        if (k.st >= k.dur) setState(k, CatState::Idle, restDur(1, 2), 0.3f);
+        if (k.st >= k.dur) setState(k, k.state == CatState::Wake ? CatState::Sit : CatState::Idle, restDur(1.5f, 4));
         break;
     default:
         kittenThink(k, idx, dt);
@@ -1498,11 +1574,13 @@ void World::kittenThink(Cat& k, int idx, float dt) {
         // Each kitten has its own pace that drifts a little, so siblings never move in lockstep.
         speed *= k.speedMul * (1 + 0.12f * std::sin(time_ * 1.7f + k.wobble) + 0.06f * std::sin(time_ * 4.3f + k.wobble * 2));
         moveToward(k, tx, speed, dt);
-        const CatState want = speed > 40 ? CatState::Run : CatState::Walk;
+        // The gait follows how fast it's actually going (with a little hysteresis so it doesn't flicker).
+        const bool running = k.moveSpeed > (k.state == CatState::Run ? 34.f : 46.f);
+        const CatState want = running ? CatState::Run : CatState::Walk;
         if (k.state != CatState::Chase && k.state != want) setState(k, want, 30);
         // Now and then a running kitten bounds along with a little skip.
-        if (speed > 40 && rng_.uni() < dt * 0.12f * activity) {
-            k.vx = k.facing * speed;
+        if (running && rng_.uni() < dt * 0.12f * activity) {
+            k.vx = k.facing * k.moveSpeed;
             k.vy = -rng_.range(60, 90);
             setState(k, CatState::Hop, 10, 0.06f);
         }
@@ -1678,19 +1756,33 @@ void World::pickWaypoint(Cat& k) {
 }
 
 Pose World::targetPose(const Cat& c) const {
+    // Walking blends into running as the speed picks up.
+    auto gait = [&](bool run) {
+        if (c.curSpeed <= 0) return run ? PoseRun(c.phase) : PoseWalk(c.phase);
+        const float t = RunBlend(c.curSpeed);
+        if (t <= 0) return PoseWalk(c.phase);
+        if (t >= 1) return PoseRun(c.phase);
+        return LerpPose(PoseWalk(c.phase), PoseRun(c.phase), t);
+    };
     switch (c.state) {
-    case CatState::Walk: return PoseWalk(c.phase);
-    case CatState::Run: return PoseRun(c.phase);
+    case CatState::Walk: return gait(false);
+    case CatState::Run: return gait(true);
     case CatState::Chase:
-        if (c.curSpeed > 40) return PoseRun(c.phase);
-        if (c.curSpeed > 0) return PoseWalk(c.phase);
+        if (c.curSpeed > 0) return gait(true);
         return (c.goal == Goal::Hunt || (c.kitten && c.kmode != KMode::Follow)) ? PoseCrouch(time_, 0) : PoseStand();
     case CatState::Sit:
     case CatState::Happy: return PoseSit();
     case CatState::Groom: return PoseGroom(time_);
     case CatState::Yawn: { Pose p = PoseSit(); p.mouth = c.st > 0.2f && c.st < 0.8f ? 1.f : 0.f; return p; }
     case CatState::Sleep: return PoseSleep(time_);
-    case CatState::Wake:
+    case CatState::Wake: {
+        // Sit up with a yawn first, then ease forward into the stretch.
+        const float u = c.dur > 0 ? c.st / c.dur : 1;
+        Pose sit = PoseSit();
+        sit.mouth = u > 0.1f && u < 0.3f ? 1.f : 0.f;
+        const float t = Smooth((u - 0.38f) / 0.25f);
+        return t <= 0 ? sit : LerpPose(sit, PoseStretch(), t);
+    }
     case CatState::Stretch: { Pose p = PoseStretch(); p.mouth = c.st > 0.3f && c.st < 1.0f ? 1.f : 0.f; return p; }
     case CatState::Crouch: return PoseCrouch(time_, 1);
     case CatState::Pounce:
@@ -1724,7 +1816,7 @@ Eyes World::eyes(const Cat& c) const {
     case CatState::Sniff: return c.st > 0.4f ? Eyes::Closed : Eyes::Open;
     case CatState::Startled: return Eyes::Wide;
     case CatState::Held: return Eyes::Closed;
-    case CatState::Wake:
+    case CatState::Wake: return (c.dur > 0 && c.st / c.dur < 0.32f) ? Eyes::Closed : Eyes::Open; // still groggy
     case CatState::Stretch: return (c.st > 0.3f && c.st < 1.0f) ? Eyes::Closed : Eyes::Open;
     case CatState::Crouch:
     case CatState::Pounce: return Eyes::Wide;
@@ -1743,8 +1835,14 @@ void World::renderCat(Cat& c, Sprite& cv, std::vector<IRect>& rects) {
         look.lightCoat = c.lightCoat;
     }
     if (c.sprite.w != kCatW) c.sprite.resize(kCatW, kCatH);
-    DrawCat(c.sprite, c.pose, eyes(c), c.lookX, c.lookY, time_, look, c.state != CatState::Held);
-    c.sprFlip = c.facing < 0;
+    Pose p = c.pose;
+    if (c.turnT < 1) {
+        const float s = 1 - 0.55f * std::sin(3.14159265f * c.turnT);
+        p.bx *= s; p.brx *= s; p.hx *= s; p.hauX *= s; p.tailX *= s;
+        for (Leg& l : p.legs) { l.tx *= s; l.fx *= s; }
+    }
+    DrawCat(c.sprite, p, eyes(c), c.lookX, c.lookY, time_, look, c.state != CatState::Held);
+    c.sprFlip = c.drawFacing < 0;
     c.sprDX = int(std::lround(c.x)) - (c.sprFlip ? (kCatW - 1 - kCatOX) : kCatOX);
     c.sprDY = int(std::lround(c.y)) - kCatOY;
     IRect b = c.sprite.bounds();

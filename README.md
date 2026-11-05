@@ -42,7 +42,9 @@ The cat's day runs in long **moods** rather than moment-to-moment whims. It **lo
 dozes; about 2–5 min), goes for a **stroll** along the taskbar sniffing flowers (1–3 min), **plays** with toys, bugs
 and the cursor until it tires (about 1–2 min), and **naps** for a long while (about 3–8 min). Once its energy runs low
 it always heads for a nap; after waking it usually lounges for a bit first. Clicking a sleeping cat wakes it into a lounge,
-and tossing a toy starts a play session.
+and tossing a toy starts a play session. Changes are eased in too: she washes to cool down after playing
+and stretches or looks around before setting off, picks up speed and slows to a stop rather than starting and
+stopping dead, slows and turns round instead of flipping on the spot, and wakes up slowly (sitting up for a yawn, then a long stretch).
 
 **Activity** scales all of this. Measured with the cat left alone over three hours:
 Calm (the default) ≈ 4 state changes/min, asleep about a third of the time; Lazy is slower still, and Normal and Playful
