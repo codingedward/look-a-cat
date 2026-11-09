@@ -308,6 +308,18 @@ bool BehindDesktop() {
     return host != nullptr;
 }
 
+// True if the cat window is still above the garden (shell reshuffles can slide the garden over it).
+bool CatAboveGarden() {
+    for (HWND w = GetWindow(g_gardenLayer.hwnd, GW_HWNDPREV); w; w = GetWindow(w, GW_HWNDPREV))
+        if (w == g_hwnd) return true;
+    return false;
+}
+
+// Puts the cat window directly above the garden (the request is redirected there by KeepAtDesktopLevel).
+void RaiseCatOverGarden() {
+    SetWindowPos(g_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 // Redirects any attempt to raise our windows (activation for the menu, shell reshuffles) back to desktop level.
 void KeepAtDesktopLevel(HWND hwnd, LPARAM lp) {
     auto* pos = reinterpret_cast<WINDOWPOS*>(lp);
@@ -541,7 +553,7 @@ void Tick() {
             g_hidden = hide;
             ShowLayers(!hide);
         }
-        if (!g_hidden && BehindDesktop()) PlaceLayers();
+        if (!g_hidden && (BehindDesktop() || !CatAboveGarden())) PlaceLayers();
     }
     if (g_hidden) { SetTick(HIDDEN_TICK_MS); return; }
 
@@ -561,6 +573,9 @@ void Tick() {
 
 LRESULT CALLBACK GardenProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_WINDOWPOSCHANGING) KeepAtDesktopLevel(hwnd, lp);
+    // Whenever the garden is re-stacked, it can land on top of the cat: lift the cat back over it.
+    if (msg == WM_WINDOWPOSCHANGED && !(reinterpret_cast<WINDOWPOS*>(lp)->flags & SWP_NOZORDER) && g_hwnd && !CatAboveGarden())
+        RaiseCatOverGarden();
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
